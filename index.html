@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Papil">
+<meta name="theme-color" content="#0e1116">
+<title>Papil</title>
+<style>
+  :root { --bg:#0e1116; --card:#171c24; --line:#262d38; --txt:#e8edf3; --mut:#8b97a6; --a:#4dd0e1; --b:#ffb74d; --ok:#66bb6a; --warn:#ffca28; --bad:#ef5350; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  main { max-width:560px; margin:0 auto; padding:max(16px, env(safe-area-inset-top)) 16px 48px; }
+  h1 { font-size:22px; margin:8px 0 10px; }
+  h2 { font-size:16px; margin:0 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin:12px 0; }
+  ol { margin:0; padding-left:20px; color:var(--mut); } ol li { margin:4px 0; }
+  button { width:100%; padding:14px; margin:10px 0 0; border:0; border-radius:12px; font-size:16px; font-weight:600; background:var(--a); color:#06222a; }
+  button:disabled { opacity:.35; }
+  button.ghost { background:transparent; color:var(--txt); border:1px solid var(--line); }
+  button.danger { background:transparent; color:var(--bad); border:1px solid var(--bad); }
+  .tabs { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:6px; }
+  .tabs button { margin:0; padding:10px 2px; font-size:14px; background:transparent; color:var(--mut); border:1px solid var(--line); }
+  .info h3 { font-size:14px; margin:12px 0 4px; color:var(--a); }
+  .info ul { margin:0; padding-left:18px; color:var(--txt); font-size:14px; } .info li { margin:3px 0; }
+  .info p { font-size:14px; margin:4px 0; }
+  .ins table td, .ins table th { font-size:13px; }
+  .ins .lead { font-size:15px; margin:0 0 6px; }
+  .tabs button.on { background:var(--a); color:#06222a; border-color:var(--a); }
+  #status { margin:10px 0 0; color:var(--mut); min-height:22px; font-size:14px; }
+  #status.ok { color:var(--ok); } #status.bad { color:var(--bad); }
+  .vwrap { margin-top:10px; border-radius:12px; overflow:hidden; background:#000; display:none; }
+  video { width:100%; max-height:46vh; object-fit:cover; display:block; transform:scaleX(-1); }
+  video.rear { transform:none; }
+  #overlay { position:fixed; inset:0; z-index:50; display:none; align-items:flex-start; justify-content:center; transition:none; }
+  #ring { margin-top:max(14px, env(safe-area-inset-top)); width:26px; height:26px; border-radius:50%; border:2px solid rgba(128,128,128,.55); }
+  #ovtext { position:absolute; left:0; right:0; top:42%; text-align:center; font-size:64px; font-weight:700; color:#777; }
+  #ovhint { position:absolute; left:0; right:0; bottom:14%; text-align:center; font-size:14px; color:#666; padding:0 24px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { padding:6px 4px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; color:var(--mut); }
+  th { font-weight:600; } th.a { color:var(--a); } th.b { color:var(--b); }
+  canvas.chart { width:100%; height:220px; display:block; background:#10141a; border-radius:10px; }
+  .crops { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .crops figure { margin:0; } .crops canvas, .crops img { width:100%; border-radius:8px; background:#000; display:block; }
+  .crops figcaption { font-size:12px; color:var(--mut); margin-top:2px; }
+  .verdict { font-size:18px; font-weight:700; margin:0 0 6px; }
+  .verdict.ok { color:var(--ok); } .verdict.mid { color:var(--warn); } .verdict.bad { color:var(--bad); }
+  .small { font-size:13px; color:var(--mut); }
+  label { display:block; font-size:13px; color:var(--mut); margin:10px 0 3px; }
+  input, select { width:100%; padding:10px; font-size:16px; background:#10141a; color:var(--txt); border:1px solid var(--line); border-radius:10px; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  textarea { width:100%; height:120px; background:#10141a; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:8px; font:12px/1.4 ui-monospace, Menlo, monospace; }
+  .item { border-bottom:1px solid var(--line); padding:10px 0; }
+  .item:last-child { border-bottom:0; }
+  .item .top { display:flex; justify-content:space-between; gap:8px; }
+  .badge { font-size:11px; padding:2px 7px; border-radius:99px; border:1px solid var(--line); color:var(--mut); }
+  .badge.good { color:var(--ok); border-color:var(--ok); } .badge.mid { color:var(--warn); border-color:var(--warn); } .badge.bad { color:var(--bad); border-color:var(--bad); }
+  .z { font-weight:600; } .z.neg { color:var(--bad); } .z.pos { color:var(--ok); }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#222a35; border:1px solid var(--line); padding:10px 16px; border-radius:10px; display:none; z-index:60; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Papil</h1>
+  <div class="tabs"><button id="tabRun" class="on">Ölçüm</button><button id="tabIns">Yorum</button><button id="tabHist">Geçmiş</button><button id="tabInfo">Bilgi</button></div>
+  <div class="card" id="bk" hidden style="border-color:var(--warn)">
+    <div class="small" id="bkText"></div>
+    <button class="ghost" id="bkBtn" style="padding:10px">Yedeklemek için Geçmiş sekmesine git</button>
+  </div>
+
+  <!-- ================= ÖLÇÜM ================= -->
+  <div id="viewRun">
+    <div class="card" id="prep">
+      <h2>Hazırlık</h2>
+      <ol>
+        <li>Oda loş, ekran parlaklığı en yüksekte, otomatik parlaklık kapalı.</li>
+        <li>Telefon yüzüne ~25 cm, ön kameraya bak. Her gün aynı saat, aynı mesafe, kafeinden önce.</li>
+        <li>Ölçüm 13 sn: 3 sn hazırlık, 6 sn loş, 4 sn beyaz ışık. Gözünü kırpma.</li>
+      </ol>
+      <label>Kamera</label>
+      <select id="camSel"><option value="front">Ön kamera (ekran ışığı)</option><option value="rear">Arka kamera + flaş</option></select>
+      <p class="small" id="camHint" style="margin:6px 0 0"></p>
+      <button id="btnStart">1 · Kamerayı ve modeli yükle</button>
+      <div id="status"></div>
+      <div class="vwrap" id="vwrap"><video id="video" playsinline muted autoplay></video></div>
+      <button id="btnRun" disabled>2 · Ölçümü başlat</button>
+    </div>
+
+    <section id="results" hidden>
+      <div class="card">
+        <p class="verdict" id="verdict"></p>
+        <div id="verdictText" class="small"></div>
+        <p id="readiness" style="margin:10px 0 0;font-weight:600"></p>
+      </div>
+      <div class="card">
+        <h2>Metrikler <span class="small" id="bestEyeNote"></span></h2>
+        <table id="metrics"></table>
+        <p class="small" id="fpsWarn" style="color:var(--warn)"></p>
+      </div>
+      <div class="card">
+        <h2>Gözbebeği / iris oranı (zaman)</h2>
+        <canvas class="chart" id="chart"></canvas>
+        <p class="small">Açık bölge beyaz ışık dönemi. Refleks varsa çizgi ışıkla birlikte iner.</p>
+      </div>
+      <div class="card">
+        <h2>Gözün yakın çekimi</h2>
+        <div class="crops" id="crops"></div>
+        <p class="small">Mavi daire: tahmin edilen gözbebeği, sarı: iris.</p>
+      </div>
+      <div class="card" id="noteCard">
+        <h2>Notlar ve kayıt</h2>
+        <label>Ölçüm bağlamı</label>
+        <select id="nCtx">
+          <option value="sabah">Sabah, dinlenik (baz çizgisine girer)</option>
+          <option value="antrenman">Antrenman sonrası</option>
+          <option value="diger">Diğer</option>
+        </select>
+        <div class="row2">
+          <div><label>Uyku (saat)</label><input id="nSleep" type="number" step="0.5" min="0" max="14" inputmode="decimal"></div>
+          <div><label>Kafein</label><select id="nCaf"><option value="yok">Yok</option><option value="var">Var</option></select></div>
+        </div>
+        <div class="row2">
+          <div><label>Subjektif yorgunluk (1-10)</label><input id="nFat" type="number" min="1" max="10" inputmode="numeric"></div>
+          <div><label>Dinlenme nabzı (atım/dk)</label><input id="nRhr" type="number" min="25" max="140" inputmode="numeric"></div>
+        </div>
+        <div class="row2">
+          <div><label>HRV (ms)</label><input id="nHrv" type="number" min="0" max="300" inputmode="decimal"></div>
+          <div><label>Son antrenman</label>
+            <select id="nSess"><option value="">Yok / bilinmiyor</option><option>Z1-2</option><option>Z3</option><option>Z4-5</option><option>Kuvvet</option><option>Diğer</option></select></div>
+        </div>
+        <label>Antrenman süresi (dk)</label><input id="nDur" type="number" min="0" max="600" inputmode="numeric">
+        <label>Bozucu etki (işaretlenirse baz çizgisine girmez)</label>
+        <select id="nFlag"><option value="">Yok</option><option value="hastalik">Hastalık / ateş</option><option value="alkol">Önceki gece alkol</option><option value="ilac">İlaç / göz damlası</option><option value="diger">Diğer</option></select>
+        <label>Serbest not</label><input id="nTxt" type="text" maxlength="200" placeholder="isteğe bağlı">
+        <button id="btnSave">Kaydet</button>
+        <button class="ghost" id="btnAgain">Kaydetmeden yeni ölçüm</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ================= GEÇMİŞ ================= -->
+  <div id="viewHist" hidden>
+    <div class="card">
+      <h2>Trend</h2>
+      <select id="metricSel">
+        <option value="constr">Kasılma (%)</option>
+        <option value="vmax">Maks. kasılma hızı (%/sn)</option>
+        <option value="base">Başlangıç oranı</option>
+        <option value="lat">Gecikme (ms)</option>
+      </select>
+      <canvas class="chart" id="trend" style="margin-top:10px"></canvas>
+      <p class="small">Yalnızca güvenilir ölçümler. Mavi: sabah, turuncu: antrenman sonrası, gri: diğer. Bant: sabah baz çizgisi (ort ± SD).</p>
+    </div>
+    <div class="card"><h2>Ölçümler</h2><div id="list"></div></div>
+    <div class="card">
+      <h2>Ayarlar ve veri</h2>
+      <label>Gözbebeği ayrımında kanal</label>
+      <select id="chSel"><option value="gray">Gri ton (varsayılan)</option><option value="red">Kırmızı kanal (koyu iris için dene)</option></select>
+      <label>Kamera çözünürlüğü (kare hızı düşükse 720p dene)</label>
+      <select id="resSel"><option value="1080">1080p (varsayılan)</option><option value="720">720p</option></select>
+      <button id="btnBackup">Yedeği indir (JSON, tüm veri)</button>
+      <button class="ghost" id="btnCsv">Tabloyu indir (CSV, Excel için)</button>
+      <button class="ghost" id="btnImport">Yedeği geri yükle (JSON)</button>
+      <input type="file" id="fileImp" accept=".json,application/json" hidden>
+      <button class="ghost" id="btnExport">Metni kopyala (yedek dosyası olmazsa)</button>
+      <textarea id="exportBox" hidden readonly></textarea>
+      <button class="danger" id="btnWipe">Tüm verileri sil</button>
+      <p class="small">Veri yalnızca bu telefonda (IndexedDB) durur. Safari'de kalıcı olması için sayfayı Ana Ekrana ekle. Zaman zaman dışa aktarıp yedekle.</p>
+    </div>
+  </div>
+  <!-- ================= YORUM ================= -->
+  <div id="viewIns" class="ins" hidden><div id="insight"></div></div>
+
+  <!-- ================= BİLGİ ================= -->
+  <div id="viewInfo" class="info" hidden>
+    <div class="card">
+      <h2>Ne zaman ölçmeli?</h2>
+      <h3>Ana ölçüm: her sabah</h3>
+      <ul>
+        <li>Uyandıktan <b>10-30 dk içinde</b>, her gün <b>aynı saatte (±30 dk)</b>.</li>
+        <li><b>Kafeinden, antrenmandan ve uzun ekran kullanımından önce.</b> Bunlar gözbebeğini oynatır.</li>
+        <li>Her gün aynı yerde, aynı oturuşta. Önce 2-3 dk sakin otur.</li>
+      </ul>
+      <h3>İsteğe bağlı: antrenman sonrası</h3>
+      <ul>
+        <li>Zor seanslardan sonra aynı koşulda bir ölçüm daha al, "Antrenman sonrası" bağlamıyla, seans bölgesini notla.</li>
+        <li>Ertesi sabah normal sabah ölçümünü yap. Dönüş süresi bu şekilde okunur.</li>
+        <li>Bu ölçümler baz çizgisine girmez, ayrı analiz edilir.</li>
+      </ul>
+      <h3>Ölçmen ama işaretlemen gerekenler</h3>
+      <ul>
+        <li>Hastalık/ateş, önceki gece alkol, ilaç veya göz damlası, çok kısa uyku.</li>
+        <li>Yine ölç, ama "Bozucu etki" alanından işaretle. Baz çizgini kirletmez.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Nasıl ölçmeli?</h2>
+      <ul>
+        <li><b>Oda:</b> loş ve her gün aynı. Ekran parlaklığı en yüksek, otomatik parlaklık kapalı.</li>
+        <li><b>Konum:</b> telefon yüzüne ~25 cm, gözlerin kamerayla aynı hizada. Her gün aynı mesafe ve açı.</li>
+        <li><b>Bakış:</b> ekranın üstündeki kameraya bak, gözünü kırpma, başını oynatma.</li>
+        <li><b>Gözlük/lens:</b> her gün aynı durumda ölç (tercihen çıkar).</li>
+        <li><b>Yansıma:</b> ekranın gözbebeğine yansıdığını görüyorsan telefonu birkaç derece eğ. Önce "Gözler bulundu" kalitesine bak.</li>
+        <li><b>Her ölçümden sonra</b> yakın çekimde mavi dairenin gözbebeğine oturduğunu kontrol et.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>60 kare/sn ve örnekleme</h2>
+      <p>Uygulama kameradan 60 kare/sn ister. Cihaz ve tarayıcı bazen bunu vermez (yüz algılama her karede yetişemeyebilir). Gerçek hız sonuç ekranındaki <b>Örnekleme</b> satırındadır.</p>
+      <ul>
+        <li><b>45+ kare/sn:</b> iyi. Hız ve gecikme güvenilir.</li>
+        <li><b>25-45:</b> kabul edilebilir, hız/gecikme daha gürültülü.</li>
+        <li><b>25 altı:</b> hız ve gecikmeye güvenme. Geçmiş sekmesinden 720p dene.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Önerilen plan</h2>
+      <ul>
+        <li><b>Hafta 1-2 (gürültü tabanı):</b> her sabah arka arkaya 3 ölçüm (aralarında ~1 dk). Aynı sabahki farklar yöntemin kendi gürültüsüdür. Yorumlama yok.</li>
+        <li><b>Hafta 3-4:</b> sabah 1-2 ölçüm. Baz çizgisi kurulur (en az 5, ideal 14 güvenilir sabah ölçümü).</li>
+        <li><b>Sonrası:</b> sabah 1 ölçüm + zor seans sonrası ölçüm. Dinlenme nabzı ve HRV değerlerini her sabah nota gir.</li>
+        <li><b>4+ hafta sonra:</b> Yorum sekmesindeki HRV/nabız uyumuna bak. Uyum yoksa yönteme güvenme.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Yorum sistemi nasıl çalışır?</h2>
+      <ul>
+        <li>Baz çizgisi: aynı kameranın son 28 gündeki <b>güvenilir sabah ölçümleri</b> (en az 5). Bozucu etki işaretliler girmez.</li>
+        <li>Özet skor: kasılma % ve maks. kasılma hızının z-skorlarının ortalaması. z ≤ −1 baz altı, ≥ +1 baz üstü.</li>
+        <li>Tek günlük sapma önemsizdir. Anlamlı olan <b>üst üste günler</b> ve <b>haftalık ortalama</b> kaymasıdır.</li>
+        <li>Sistem tıbbi değerlendirme yapmaz ve mekanizma iddia etmez. Bir <b>ek sinyal</b> verir, kararı HRV, nabız ve hislerinle birlikte sen verirsin.</li>
+        <li>Eşikler tahminidir ve telefon ölçümü için doğrulanmış değildir. Kendi verinle zamanla kalibre edilir.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Veriyi kaybetme</h2>
+      <ul>
+        <li>Veri yalnızca bu telefonda durur. Safari kullanılmayan siteyi temizleyebilir. <b>Siteyi Ana Ekrana ekle</b> ve <b>haftada bir yedeği indir</b> (Geçmiş sekmesi).</li>
+        <li>7 gündür yedek almadıysan sayfanın üstünde uyarı çıkar.</li>
+      </ul>
+    </div>
+  </div>
+</main>
+
+<div id="overlay"><div id="ring"></div><div id="ovtext"></div><div id="ovhint"></div></div>
+<div id="toast"></div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const video = $('video'), statusEl = $('status');
+const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const CD_MS = 3000, DARK_MS = 6000, FLASH_MS = 4000;
+const IRIS = { A:{c:468, ring:[469,470,471,472]}, B:{c:473, ring:[474,475,476,477]} };
+const LIDS = [ {up:159, lo:145, c1:33, c2:133}, {up:386, lo:374, c1:362, c2:263} ];
+let CH = localStorage.getItem('papil.ch') === 'red' ? 'red' : 'gray';
+
+let CAM = localStorage.getItem('papil.cam') === 'rear' ? 'rear' : 'front';
+let RES = localStorage.getItem('papil.res') === '720' ? [1280, 720] : [1920, 1080];
+let camFps = null;
+let actx = null;
+function beep(fr = 880, ms = 120) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = fr; g.gain.value = 0.15; o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + ms / 1000);
+  } catch (e) {}
+}
+async function setTorch(on) {
+  const tr = stream && stream.getVideoTracks()[0]; if (!tr) return;
+  try { await tr.applyConstraints({ advanced:[{ torch:on }] }); } catch (e) { console.warn('torch', e); }
+}
+let landmarker = null, stream = null, running = false, lastTs = 0;
+let rec = null, cur = null;
+let live = { A:null, B:null, fps:0 };
+
+const setStatus = (m, c='') => { statusEl.textContent = m; statusEl.className = c; };
+function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2200); }
+
+/* ================= Depolama (IndexedDB) ================= */
+const dbp = new Promise((res, rej) => {
+  const r = indexedDB.open('papil', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('sessions', { keyPath:'id' });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function store(mode, fn) {
+  const d = await dbp;
+  return new Promise((res, rej) => {
+    const t = d.transaction('sessions', mode), rq = fn(t.objectStore('sessions'));
+    t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  });
+}
+const dbAll = async () => (await store('readonly', s => s.getAll())).sort((a, b) => a.ts - b.ts);
+const dbPut = e => store('readwrite', s => s.put(e));
+const dbDel = id => store('readwrite', s => s.delete(id));
+const dbClear = () => store('readwrite', s => s.clear());
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+/* ================= Yükleme ================= */
+$('btnStart').onclick = async () => {
+  $('btnStart').disabled = true;
+  try {
+    setStatus('Model yükleniyor…');
+    const mod = await import(VISION + '/vision_bundle.mjs');
+    const fileset = await mod.FilesetResolver.forVisionTasks(VISION + '/wasm');
+    const opts = d => ({ baseOptions:{ modelAssetPath:MODEL, delegate:d }, runningMode:'VIDEO', numFaces:1 });
+    try { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
+    catch (e) { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
+    setStatus('Kamera açılıyor…');
+    stream = await navigator.mediaDevices.getUserMedia({ audio:false,
+      video:{ facingMode:CAM === 'rear' ? 'environment' : 'user', width:{ideal:RES[0]}, height:{ideal:RES[1]}, frameRate:{ideal:60, min:24} } });
+    try { camFps = stream.getVideoTracks()[0].getSettings().frameRate || null; } catch (e) {}
+    if (CAM === 'rear') {
+      const tr = stream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {};
+      if (!caps.torch) {
+        stream.getTracks().forEach(t => t.stop()); stream = null;
+        setStatus('Bu cihaz/tarayıcı flaşı (torch) kontrol edemiyor (iPhone Safari\'de genelde böyle). Ön kamerayı kullan.', 'bad');
+        $('btnStart').disabled = false; return;
+      }
+    }
+    $('camSel').disabled = true;
+    video.className = CAM === 'rear' ? 'rear' : '';
+    video.srcObject = stream; await video.play();
+    $('vwrap').style.display = 'block';
+    running = true; scheduleFrame();
+    setStatus('Yüzünü kameraya getir; gözler bulununca ölçüm açılır.');
+  } catch (e) {
+    console.error(e);
+    setStatus('Hata: ' + (e && e.message ? e.message : e), 'bad');
+    $('btnStart').disabled = false;
+  }
+};
+
+/* ================= Kare döngüsü ================= */
+function scheduleFrame() {
+  if (!running) return;
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame); else requestAnimationFrame(onFrame);
+}
+let fpsCount = 0, fpsT0 = performance.now();
+function onFrame() {
+  if (!running) return;
+  if (video.readyState < 2 || !video.videoWidth) { scheduleFrame(); return; }
+  const W = video.videoWidth, H = video.videoHeight, now = performance.now();
+  lastTs = Math.max(lastTs + 1, now);
+  let res = null;
+  try { res = landmarker.detectForVideo(video, lastTs); } catch (e) { console.warn(e); }
+  const lm = res && res.faceLandmarks && res.faceLandmarks[0];
+  const out = { A:null, B:null };
+  if (lm && lm.length >= 478) for (const k of ['A','B']) { const g = geom(lm, k, W, H); out[k] = { g, est: estimate(g, W, H) }; }
+  live = { ...out, fps: live.fps };
+  fpsCount++;
+  if (now - fpsT0 > 1000) { live.fps = fpsCount * 1000 / (now - fpsT0); fpsCount = 0; fpsT0 = now; }
+  if (rec) recordSample(now, out); else updatePreviewStatus(out);
+  scheduleFrame();
+}
+
+const dist = (a, b, W, H) => Math.hypot((a.x - b.x) * W, (a.y - b.y) * H);
+function geom(lm, k, W, H) {
+  const d = IRIS[k], c = lm[d.c], r = d.ring.map(i => lm[i]);
+  const R = Math.max(dist(r[0], r[2], W, H), dist(r[1], r[3], W, H)) / 2;
+  // bu irise en yakın göz kapağı setini seç, açıklık = dikey/yatay (göz kırpma tespiti)
+  let L = LIDS[0], bd = 1e9;
+  for (const s of LIDS) { const d2 = Math.hypot((lm[s.c1].x + lm[s.c2].x) / 2 - c.x, (lm[s.c1].y + lm[s.c2].y) / 2 - c.y); if (d2 < bd) { bd = d2; L = s; } }
+  const ap = dist(lm[L.up], lm[L.lo], W, H) / Math.max(1e-6, dist(lm[L.c1], lm[L.c2], W, H));
+  return { cx: c.x * W, cy: c.y * H, R, ap };
+}
+
+/* ================= Gözbebeği tahmini ================= */
+const work = document.createElement('canvas');
+const wctx = work.getContext('2d', { willReadFrequently:true });
+const med8 = arr => { const s = Uint8Array.from(arr).sort(); return s.length ? s[s.length >> 1] : 0; };
+function estimate(g, W, H) {
+  const half = Math.ceil(g.R * 1.05), size = half * 2;
+  if (size < 12 || g.cx - half < 0 || g.cy - half < 0 || g.cx + half > W || g.cy + half > H) return null;
+  work.width = size; work.height = size;
+  wctx.drawImage(video, g.cx - half, g.cy - half, size, size, 0, 0, size, size);
+  const data = wctx.getImageData(0, 0, size, size).data;
+  const N = size * size, gray = new Uint8Array(N), dd = new Float32Array(N);
+  const disc = [];
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x, p = i * 4;
+    gray[i] = CH === 'red' ? data[p] : (data[p] * 299 + data[p+1] * 587 + data[p+2] * 114) / 1000 | 0;
+    dd[i] = Math.hypot(x + 0.5 - half, y + 0.5 - half);
+    if (dd[i] <= g.R * 0.95) disc.push(gray[i]);
+  }
+  if (disc.length < 80) return null;
+  // Yansıma maskesi: sabit yüzde yerine, iris içeriğine göre aykırı parlak pikseller (+1 px genişletme).
+  const med = med8(disc), mad = med8(disc.map(v => Math.abs(v - med)));
+  const refT = med + Math.max(40, 4 * 1.4826 * mad);
+  const m1 = new Uint8Array(N), mask = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (gray[i] > refT) m1[i] = 1;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let hit = 0;
+    for (let dy = -1; dy <= 1 && !hit; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= 0 && yy < size && xx >= 0 && xx < size && m1[yy * size + xx]) { hit = 1; break; }
+    }
+    mask[y * size + x] = hit;
+  }
+  const hist = new Uint32Array(256); let m = 0, sum = 0;
+  for (let i = 0; i < N; i++) if (dd[i] <= g.R * 0.95 && !mask[i]) { hist[gray[i]]++; m++; sum += gray[i]; }
+  const mf = 1 - m / disc.length;
+  if (m < 80) return null;
+  // Otsu eşiği (koyu / açık sınıf)
+  let w0 = 0, s0 = 0, best = -1, thr = 0;
+  for (let v = 0; v < 256; v++) {
+    w0 += hist[v]; s0 += v * hist[v];
+    const w1 = m - w0; if (w0 === 0 || w1 === 0) continue;
+    const m0 = s0 / w0, mm1 = (sum - s0) / w1, vb = w0 * w1 * (m0 - mm1) ** 2;
+    if (vb > best) { best = vb; thr = v; }
+  }
+  // Radyal profil: merkezden başlayıp koyu oranı ≥ 0.5 olan en büyük yarıçap = gözbebeği
+  const NB = 20, tot = new Float32Array(NB), dark = new Float32Array(NB);
+  for (let i = 0; i < N; i++) {
+    if (dd[i] > g.R * 0.95 || mask[i]) continue;
+    const b = Math.min(NB - 1, Math.floor(dd[i] / g.R * NB));
+    tot[b]++; if (gray[i] <= thr) dark[b]++;
+  }
+  const frac = b => tot[b] ? dark[b] / tot[b] : 0;
+  let b = 0;
+  while (b < NB && (tot[b] === 0 || frac(b) >= 0.5)) b++;
+  if (b === 0) return { ratio:NaN, q:0, valid:false, r:0, mf };
+  let r;
+  if (b >= NB) r = g.R;
+  else {
+    const f0 = frac(b - 1), f1 = frac(b);
+    const c0r = (b - 0.5) / NB * g.R, c1r = (b + 0.5) / NB * g.R;
+    r = c0r + (f0 - 0.5) / Math.max(1e-6, f0 - f1) * (c1r - c0r);
+  }
+  const ratio = r / g.R;
+  // Kalite q: gözbebeği içindeki koyu oranı − dışındaki koyu oranı.
+  // Yapısız dokuda ≈0, gerçek gözbebeğinde yüksek (Otsu ayrışmasının aksine rastgele dokuyla yanıltılamaz).
+  const rb = ratio * NB, inEnd = Math.max(1, Math.floor(rb)), outStart = Math.ceil(rb);
+  let it = 0, id = 0, ot = 0, od = 0;
+  for (let i = 0; i < NB; i++) { if (i < inEnd) { it += tot[i]; id += dark[i]; } else if (i >= outStart) { ot += tot[i]; od += dark[i]; } }
+  const q = (it && ot) ? id / it - od / ot : 0;
+  const valid = q >= 0.3 && ratio >= 0.15 && ratio <= 0.85 && mf < 0.5;
+  return { ratio, q, valid, r, mf };
+}
+
+/* ================= Önizleme ================= */
+function updatePreviewStatus(out) {
+  const okA = out.A && out.A.est, okB = out.B && out.B.est;
+  if (!out.A) { setStatus('Yüz bulunamadı. Telefonu yüzüne tut.'); $('btnRun').disabled = true; return; }
+  if (!okA && !okB) { setStatus('Yüz var ama göz çok küçük/kenarda. Biraz yaklaş, ortala.'); $('btnRun').disabled = true; return; }
+  const R = Math.round((out.A.g.R + out.B.g.R) / 2);
+  const s = [out.A.est, out.B.est].map(e => e ? e.q.toFixed(2) : '–').join(' / ');
+  setStatus(`Gözler bulundu · iris ≈ ${R} px · kalite ${s} · ${live.fps.toFixed(0)} kare/sn işleniyor (kamera ${camFps ? Math.round(camFps) : '?'})`, 'ok');
+  $('btnRun').disabled = false;
+}
+
+/* ================= Ölçüm ================= */
+$('btnRun').onclick = () => startRun();
+function startRun() {
+  const rear = CAM === 'rear', cdMs = rear ? 6000 : CD_MS;
+  const ov = $('overlay'); ov.style.display = 'flex';
+  const setBg = (bg, txt='', hint='') => { ov.style.background = bg; $('ovtext').textContent = txt; $('ovhint').textContent = hint; };
+  rec = { samples:[], phase:'cd', t0:0, lightT:null, crops:{ A:{}, B:{} } };
+  setBg('#303030', String(cdMs / 1000), rear ? 'Arka kameraya bak (ayna), gözünü kırpma' : 'Kameraya bak, gözünü kırpma');
+  let n = cdMs / 1000;
+  if (rear) beep(660);                                  // iOS/Safari'de sesi kullanıcı dokunuşuyla aç
+  const iv = setInterval(() => { n--; if (n > 0) { $('ovtext').textContent = String(n); if (rear) beep(660); } }, 1000);
+  setTimeout(() => {
+    clearInterval(iv);
+    rec.phase = 'dark'; rec.t0 = performance.now();
+    setBg('#303030', '', rear ? '' : 'Kameraya bak');
+    if (rear) beep(990, 250);
+    setTimeout(async () => {
+      if (rear) { await setTorch(true); beep(1320, 250); }  // torch gerçekten yandıktan sonra ışık başlangıcı
+      rec.lightT = performance.now() - rec.t0;
+      rec.phase = 'flash';
+      if (!rear) setBg('#ffffff');
+    }, DARK_MS);
+    setTimeout(() => finishRun(), DARK_MS + FLASH_MS);
+  }, cdMs);
+}
+function recordSample(now, out) {
+  if (rec.phase === 'cd') return;
+  const t = now - rec.t0, s = { t, phase:rec.phase };
+  for (const k of ['A','B']) {
+    const e = out[k] && out[k].est;
+    s[k] = e ? { ratio:e.ratio, q:e.q, valid:e.valid, ap:out[k].g.ap } : null;
+  }
+  rec.samples.push(s);
+  if (rec.phase === 'dark' && t >= DARK_MS - 800) cap('dark', out);
+  if (rec.phase === 'flash' && t >= DARK_MS + 1200) cap('flash', out);
+}
+function cap(which, out) {
+  for (const k of ['A','B']) {
+    if (rec.crops[k][which] || !out[k] || !out[k].est) continue;
+    const { g, est } = out[k];
+    const half = g.R * 2.2, S = 240, sc = S / (half * 2);
+    const c = document.createElement('canvas'); c.width = S; c.height = S;
+    const x = c.getContext('2d');
+    x.drawImage(video, g.cx - half, g.cy - half, half * 2, half * 2, 0, 0, S, S);
+    x.lineWidth = 2;
+    x.strokeStyle = '#ffeb3b'; x.beginPath(); x.arc(S/2, S/2, g.R * sc, 0, 7); x.stroke();
+    x.strokeStyle = '#4dd0e1'; x.beginPath(); x.arc(S/2, S/2, Math.max(1, est.r * sc), 0, 7); x.stroke();
+    rec.crops[k][which] = c;
+  }
+}
+function finishRun() {
+  $('overlay').style.display = 'none';
+  const done = rec; rec = null; running = false;
+  if (CAM === 'rear') setTorch(false);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  video.srcObject = null; $('vwrap').style.display = 'none'; $('prep').hidden = true;
+  analyze(done).catch(e => { console.error(e); toast('Analiz hatası: ' + e.message); });
+}
+
+/* ================= Analiz ================= */
+const median = a => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2) : NaN; };
+const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : NaN; };
+function smooth(pts, w = 5) {
+  return pts.map((p, i) => ({ t:p.t, v:median(pts.slice(Math.max(0, i - (w >> 1)), i + (w >> 1) + 1).map(q => q.v)) }));
+}
+function analyzeEye(samples, k, T0 = DARK_MS) {
+  const all = samples.filter(s => s[k]);
+  const apMed = median(all.map(s => s[k].ap).filter(isFinite));
+  const spanS = samples.length > 1 ? (samples[samples.length - 1].t - samples[0].t) / 1000 : 1;
+  let sw = Math.max(3, Math.round(samples.length / Math.max(spanS, 1) * 0.12));   // ~120 ms medyan penceresi, kare hızından bağımsız
+  if (sw % 2 === 0) sw++;
+  const open = s => !(s[k].ap < 0.7 * apMed);                       // göz kırpma / yarı kapalı kareleri ele
+  const good = all.filter(s => s[k].valid && open(s));
+  const out = { total:samples.length, validN:good.length, validFrac:samples.length ? good.length / samples.length : 0,
+    blinkFrac: all.length ? all.filter(s => !open(s)).length / all.length : 0,
+    q: all.length ? all.reduce((a, s) => a + s[k].q, 0) / all.length : 0,
+    series: smooth(good.map(s => ({ t:s.t, v:s[k].ratio })), sw) };
+  const win = (a, b) => out.series.filter(p => p.t >= a && p.t < b);
+  const base = win(T0 - 1500, T0).map(p => p.v);
+  const nul  = win(T0 - 4500, T0 - 1500).map(p => p.v);   // kontrol penceresi: ışıksız
+  const post = win(T0 + 150, T0 + 3000).map(p => p.v);
+  if (base.length < 4 || post.length < 4 || nul.length < 4) return { ...out, ok:false };
+  const b = median(base);
+  const noise = Math.sqrt(base.reduce((a, v) => a + (v - b) ** 2, 0) / base.length) / b * 100;
+  const constr = (b - pct(post, 0.1)) / b * 100;                    // 10. yüzdelik: tek bir gürültü minimumuna bağlı değil
+  const nullDrop = Math.max(0, (b - pct(nul, 0.1)) / b * 100);      // ışık yokken aynı istatistik
+  const after = out.series.filter(p => p.t >= T0);
+  let lat = null;
+  for (let i = 0; i < after.length && lat == null; i++) {            // eşiğin altında ≥ 60 ms kalıcı olan ilk an
+    if (after[i].v > b * 0.95) continue;
+    let j = i, ok = true;
+    while (j + 1 < after.length && after[j + 1].t - after[i].t <= 60) { j++; if (after[j].v > b * 0.95) { ok = false; break; } }
+    if (ok && j > i) lat = after[i].t - T0;
+  }
+  let vmax = 0;                                                      // 200 ms aralıkla eğim (komşu kare farkı gürültüyü büyütür)
+  const fast = after.filter(p => p.t <= T0 + 2200);
+  for (let i = 0; i < fast.length; i++) for (let j = i + 1; j < fast.length; j++) {
+    const dt = (fast[j].t - fast[i].t) / 1000;
+    if (dt >= 0.2) { vmax = Math.max(vmax, (fast[i].v - fast[j].v) / b * 100 / dt); break; }
+  }
+  return { ...out, ok:true, base:b, noise, constr, nullDrop, lat, vmax };
+}
+const isGood = e => e.ok && e.validFrac >= 0.6 && e.q >= 0.35 && e.constr >= 8 && e.constr <= 60 && e.constr >= 3 * e.noise && e.constr - e.nullDrop >= 6;
+const isMid = e => e.ok && e.validFrac >= 0.4 && e.constr >= 4;
+
+/* ================= Baz çizgisi / z-skoru ================= */
+function baseline(entries, e, key) {
+  const xs = entries.filter(x => (x.cam || 'front') === (e.cam || 'front') && x.ctx === 'sabah' && x.quality === 'good' && !(x.notes && x.notes.flag) && x.id !== e.id && x.ts < e.ts && x.ts >= e.ts - 28 * 864e5)
+    .map(x => x.m[key]).filter(v => v != null && isFinite(v));
+  if (xs.length < 5) return { n:xs.length };
+  const mean = xs.reduce((a, v) => a + v, 0) / xs.length;
+  const sd = Math.sqrt(xs.reduce((a, v) => a + (v - mean) ** 2, 0) / (xs.length - 1));
+  return { n:xs.length, mean, sd: Math.max(sd, 0.05 * Math.abs(mean), 1e-6) };
+}
+const zOf = (entries, e, key) => { const s = baseline(entries, e, key); return (s.mean == null || e.m[key] == null) ? null : (e.m[key] - s.mean) / s.sd; };
+function readiness(entries, e) {
+  if (e.quality !== 'good') return { text:'Bu ölçüm güvenilir değil, baz çizgisine katılmaz.', z:null };
+  if (e.notes && e.notes.flag) return { text:'Bozucu etki işaretli: yorumlanmaz, baz çizgisine katılmaz.', z:null };
+  const s = baseline(entries, e, 'constr');
+  if (s.mean == null) return { text:`Baz çizgisi için ${s.n}/5 güvenilir sabah ölçümü var.`, z:null };
+  const zs = ['constr', 'vmax'].map(k => zOf(entries, e, k)).filter(v => v != null);
+  const z = zs.reduce((a, v) => a + v, 0) / zs.length;
+  const word = z <= -1 ? 'Toparlanma baz çizginin altında' : z >= 1 ? 'Toparlanma baz çizginin üstünde' : 'Toparlanma baz çizgin civarında';
+  return { text:`${word} (z = ${z.toFixed(1)}, ${s.n} ölçüm)`, z };
+}
+
+/* ================= Sonuç ekranı ================= */
+const f = (v, d = 1, u = '') => (v == null || !isFinite(v)) ? '–' : v.toFixed(d) + u;
+async function analyze(r) {
+  const T0 = r.lightT || DARK_MS;
+  const A = analyzeEye(r.samples, 'A', T0), B = analyzeEye(r.samples, 'B', T0);
+  const dur = r.samples.length ? (r.samples[r.samples.length - 1].t - r.samples[0].t) / 1000 : 1;
+  const fps = r.samples.length / dur;
+  const sc = e => e.ok ? e.validFrac * Math.max(e.q, 0) : -1;
+  const eye = (isGood(A) && !isGood(B)) ? 'A' : (isGood(B) && !isGood(A)) ? 'B' : sc(A) >= sc(B) ? 'A' : 'B';
+  const E = eye === 'A' ? A : B;
+  const quality = isGood(E) ? 'good' : isMid(E) ? 'mid' : 'bad';
+  const cls = { good:'ok', mid:'mid', bad:'bad' }[quality];
+  const title = { good:'Güvenilir ölçüm', mid:'Belirsiz ölçüm', bad:'Zayıf ölçüm' }[quality];
+  const txt = {
+    good:'Işıkla birlikte tutarlı bir kasılma yakalandı ve ışıksız kontrol penceresinden belirgin ayrıldı.',
+    mid:'Bir miktar tepki var ama gürültüden/kontrolden net ayrılmıyor. Baz çizgisine katılmaz. Işık ve mesafeyi iyileştirip tekrar dene.',
+    bad:'Gözbebeği güvenilir ayrılamadı. Yakın çekimlere bak, gerekirse ayarlardan kırmızı kanalı dene.'
+  }[quality];
+  $('verdict').textContent = title; $('verdict').className = 'verdict ' + cls; $('verdictText').textContent = txt;
+  $('bestEyeNote').textContent = `· kayıtta kullanılan: Göz ${eye}`;
+
+  const row = (n, fa, fb) => `<tr><td>${n}</td><td>${fa}</td><td>${fb}</td></tr>`;
+  $('metrics').innerHTML = '<tr><th></th><th class="a">Göz A</th><th class="b">Göz B</th></tr>' +
+    row('Geçerli kare', f(A.validFrac * 100, 0, '%'), f(B.validFrac * 100, 0, '%')) +
+    row('Gözbebeği kalitesi (q)', f(A.q, 2), f(B.q, 2)) +
+    row('Göz kırpma', f(A.blinkFrac * 100, 0, '%'), f(B.blinkFrac * 100, 0, '%')) +
+    row('Başlangıç oranı', f(A.base, 2), f(B.base, 2)) +
+    row('Gürültü', f(A.noise, 1, '%'), f(B.noise, 1, '%')) +
+    row('Kasılma', f(A.constr, 1, '%'), f(B.constr, 1, '%')) +
+    row('Kontrol (ışıksız) düşüş', f(A.nullDrop, 1, '%'), f(B.nullDrop, 1, '%')) +
+    row('Gecikme', f(A.lat, 0, ' ms'), f(B.lat, 0, ' ms')) +
+    row('Maks. kasılma hızı', f(A.vmax, 0, ' %/sn'), f(B.vmax, 0, ' %/sn')) +
+    row('Örnekleme', f(fps, 0, ' kare/sn'), '');
+
+  $('fpsWarn').textContent = fps < 25 ? `Örnekleme ${fps.toFixed(0)} kare/sn: çok düşük, hız ve gecikme güvenilmez. Geçmiş > Ayarlar'dan 720p dene.`
+    : fps < 45 ? `Örnekleme ${fps.toFixed(0)} kare/sn: hız ve gecikme daha gürültülü olabilir.` : '';
+  $('results').hidden = false;
+  drawChart(A, B, T0);
+  const cr = $('crops'); cr.innerHTML = '';
+  for (const k of ['A','B']) for (const w of ['dark','flash']) {
+    const fig = document.createElement('figure'), c = r.crops[k][w];
+    if (c) fig.appendChild(c); else { const d = document.createElement('div'); d.style.cssText = 'height:120px;background:#10141a;border-radius:8px'; fig.appendChild(d); }
+    const cp = document.createElement('figcaption'); cp.textContent = `Göz ${k} · ${w === 'dark' ? 'ışık öncesi' : 'ışık sonrası'}`; fig.appendChild(cp);
+    cr.appendChild(fig);
+  }
+  const hour = new Date().getHours();
+  $('nCtx').value = hour < 11 ? 'sabah' : 'diger';
+
+  let series = [], lastT = -1e9;
+  if (E.ok) for (const p of E.series) if (p.t - lastT >= 100) { series.push([Math.round(p.t), +p.v.toFixed(3)]); lastT = p.t; }
+  cur = { id:Date.now(), ts:Date.now(), quality, eye, ch:CH, cam:CAM,
+    m:{ base:E.base, constr:E.constr, nullDrop:E.nullDrop, lat:E.lat, vmax:E.vmax, noise:E.noise, q:E.q, validFrac:E.validFrac, fps },
+    series, crop:{ dark:r.crops[eye].dark ? r.crops[eye].dark.toDataURL('image/jpeg', 0.7) : null,
+                   flash:r.crops[eye].flash ? r.crops[eye].flash.toDataURL('image/jpeg', 0.7) : null } };
+  const all = await dbAll();
+  $('readiness').textContent = readiness(all, { ...cur, ctx:'sabah' }).text;
+  $('btnSave').disabled = false;
+  $('results').scrollIntoView({ behavior:'smooth' });
+}
+
+function drawChart(A, B, T0 = DARK_MS) {
+  const cv = $('chart'), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const x = cv.getContext('2d'); x.scale(dpr, dpr);
+  const T = DARK_MS + FLASH_MS, pad = { l:34, r:8, t:10, b:20 };
+  const vals = [...A.series, ...B.series].map(p => p.v);
+  let lo = Math.min(...vals, 0.3), hi = Math.max(...vals, 0.5);
+  if (!isFinite(lo)) { lo = 0.2; hi = 0.7; }
+  lo = Math.max(0, lo - 0.03); hi = Math.min(1, hi + 0.03);
+  const X = t => pad.l + t / T * (w - pad.l - pad.r), Y = v => pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b);
+  x.fillStyle = 'rgba(255,255,255,.10)'; x.fillRect(X(T0), pad.t, X(T) - X(T0), h - pad.t - pad.b);
+  x.strokeStyle = '#262d38'; x.fillStyle = '#8b97a6'; x.font = '11px sans-serif'; x.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4, yy = Y(v); x.beginPath(); x.moveTo(pad.l, yy); x.lineTo(w - pad.r, yy); x.stroke(); x.fillText(v.toFixed(2), 2, yy + 4); }
+  for (let s = 0; s <= 10; s += 2) x.fillText(s + 's', X(s * 1000) - 6, h - 5);
+  for (const [e, col] of [[A, '#4dd0e1'], [B, '#ffb74d']]) {
+    if (!e.series.length) continue;
+    x.strokeStyle = col; x.lineWidth = 2; x.beginPath();
+    e.series.forEach((p, i) => i ? x.lineTo(X(p.t), Y(p.v)) : x.moveTo(X(p.t), Y(p.v)));
+    x.stroke();
+  }
+}
+
+/* ================= Kaydet ================= */
+const num = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : null; };
+$('btnSave').onclick = async () => {
+  if (!cur) return;
+  $('btnSave').disabled = true;
+  cur.ctx = $('nCtx').value;
+  cur.notes = { sleep:num('nSleep'), caf:$('nCaf').value, fatigue:num('nFat'), rhr:num('nRhr'), hrv:num('nHrv'), sess:$('nSess').value, dur:num('nDur'), flag:$('nFlag').value, txt:$('nTxt').value.trim() };
+  try { await dbPut(cur); toast('Kaydedildi'); const all = await dbAll(); $('readiness').textContent = readiness(all, cur).text; $('btnAgain').textContent = 'Yeni ölçüm'; checkBackup(); }
+  catch (e) { console.error(e); toast('Kaydedilemedi: ' + e.message); $('btnSave').disabled = false; }
+};
+$('btnAgain').onclick = () => location.reload();
+
+/* ================= Geçmiş ================= */
+$('tabRun').onclick = () => showTab('run');
+$('tabIns').onclick = () => { showTab('ins'); renderInsight(); };
+$('tabHist').onclick = () => { showTab('hist'); renderHist(); };
+$('tabInfo').onclick = () => showTab('info');
+function showTab(t) {
+  for (const [k, v, b] of [['run','viewRun','tabRun'], ['ins','viewIns','tabIns'], ['hist','viewHist','tabHist'], ['info','viewInfo','tabInfo']]) {
+    $(v).hidden = t !== k; $(b).className = t === k ? 'on' : '';
+  }
+  window.scrollTo(0, 0);
+}
+$('bkBtn').onclick = () => { showTab('hist'); renderHist(); };
+const CTXN = { sabah:'Sabah', antrenman:'Antrenman sonrası', diger:'Diğer' };
+const CTXC = { sabah:'#4dd0e1', antrenman:'#ffb74d', diger:'#8b97a6' };
+const fmtD = ts => { const d = new Date(ts); return d.toLocaleDateString('tr-TR', { day:'2-digit', month:'short' }) + ' ' + d.toLocaleTimeString('tr-TR', { hour:'2-digit', minute:'2-digit' }); };
+let histAll = [];
+async function renderHist() {
+  histAll = await dbAll();
+  const list = $('list'); list.innerHTML = '';
+  if (!histAll.length) list.innerHTML = '<p class="small">Henüz kayıt yok.</p>';
+  for (const e of [...histAll].reverse()) {
+    const rd = readiness(histAll, e), div = document.createElement('div'); div.className = 'item';
+    const zc = e.quality === 'good' ? zOf(histAll, e, 'constr') : null;
+    const zt = zc == null ? '' : ` · <span class="z ${zc <= -1 ? 'neg' : zc >= 1 ? 'pos' : ''}">z ${zc.toFixed(1)}</span>`;
+    div.innerHTML = `<div class="top"><div><b>${fmtD(e.ts)}</b> <span class="small">${CTXN[e.ctx] || ''}</span></div><span class="badge ${e.quality}">${{good:'güvenilir', mid:'belirsiz', bad:'zayıf'}[e.quality]}</span></div>
+      <div class="small">Kasılma ${f(e.m.constr, 1, '%')} · hız ${f(e.m.vmax, 0)} %/sn · baz ${f(e.m.base, 2)} · gecikme ${f(e.m.lat, 0)} ms${zt}</div>`;
+    div.onclick = () => toggleDetail(div, e, rd);
+    list.appendChild(div);
+  }
+  drawTrend();
+}
+function toggleDetail(div, e, rd) {
+  const ex = div.querySelector('.detail'); if (ex) { ex.remove(); return; }
+  const n = e.notes || {}, d = document.createElement('div'); d.className = 'detail small'; d.style.marginTop = '8px';
+  d.innerHTML = `<div>${rd.text}</div>
+    <div>Uyku ${f(n.sleep, 1)} sa · kafein ${n.caf || '–'} · yorgunluk ${f(n.fatigue, 0)}/10 · nabız ${f(n.rhr, 0)} · HRV ${f(n.hrv, 0)} · antrenman ${n.sess || '–'} ${n.dur ? n.dur + ' dk' : ''}</div>
+    <div>${e.cam === 'rear' ? 'Arka kamera + flaş' : 'Ön kamera'} · Göz ${e.eye} · kanal ${e.ch} · gürültü ${f(e.m.noise, 1, '%')} · kontrol düşüşü ${f(e.m.nullDrop, 1, '%')} · ${f(e.m.fps, 0)} kare/sn</div>
+    <div class="crops" style="margin-top:6px">${e.crop && e.crop.dark ? `<figure><img src="${e.crop.dark}"><figcaption>ışık öncesi</figcaption></figure>` : ''}${e.crop && e.crop.flash ? `<figure><img src="${e.crop.flash}"><figcaption>ışık sonrası</figcaption></figure>` : ''}</div>
+    <button class="danger" style="padding:8px;margin-top:8px">Bu ölçümü sil</button>`;
+  d.onclick = ev => ev.stopPropagation();
+  d.querySelector('button').onclick = async () => { if (confirm('Bu ölçüm silinsin mi?')) { await dbDel(e.id); renderHist(); } };
+  div.appendChild(d);
+}
+$('metricSel').onchange = drawTrend;
+function drawTrend() {
+  const key = $('metricSel').value, cv = $('trend'), dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight; cv.width = w * dpr; cv.height = h * dpr;
+  const x = cv.getContext('2d'); x.scale(dpr, dpr); x.clearRect(0, 0, w, h);
+  const pts = histAll.filter(e => e.quality === 'good' && e.m[key] != null && isFinite(e.m[key]));
+  x.fillStyle = '#8b97a6'; x.font = '12px sans-serif';
+  if (pts.length < 2) { x.fillText('Trend için en az 2 güvenilir ölçüm gerekir.', 12, h / 2); return; }
+  const pad = { l:38, r:10, t:12, b:22 };
+  const sab = pts.filter(e => e.ctx === 'sabah').map(e => e.m[key]);
+  const mean = sab.length ? sab.reduce((a, v) => a + v, 0) / sab.length : null;
+  const sd = sab.length > 1 ? Math.sqrt(sab.reduce((a, v) => a + (v - mean) ** 2, 0) / (sab.length - 1)) : 0;
+  const vs = pts.map(e => e.m[key]); let lo = Math.min(...vs), hi = Math.max(...vs);
+  if (mean != null) { lo = Math.min(lo, mean - sd); hi = Math.max(hi, mean + sd); }
+  if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+  const padv = (hi - lo) * 0.1; lo -= padv; hi += padv;
+  const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts, span = Math.max(1, t1 - t0);
+  const X = t => pad.l + (t - t0) / span * (w - pad.l - pad.r), Y = v => pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b);
+  if (mean != null && sd > 0) { x.fillStyle = 'rgba(77,208,225,.12)'; x.fillRect(pad.l, Y(mean + sd), w - pad.l - pad.r, Y(mean - sd) - Y(mean + sd)); }
+  x.strokeStyle = '#262d38'; x.fillStyle = '#8b97a6'; x.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4, yy = Y(v); x.beginPath(); x.moveTo(pad.l, yy); x.lineTo(w - pad.r, yy); x.stroke(); x.fillText(v.toFixed(key === 'base' ? 2 : 0), 2, yy + 4); }
+  x.fillText(new Date(t0).toLocaleDateString('tr-TR', { day:'2-digit', month:'short' }), pad.l, h - 6);
+  const te = new Date(t1).toLocaleDateString('tr-TR', { day:'2-digit', month:'short' }); x.fillText(te, w - pad.r - x.measureText(te).width, h - 6);
+  x.strokeStyle = '#3a4350'; x.beginPath(); pts.forEach((e, i) => i ? x.lineTo(X(e.ts), Y(e.m[key])) : x.moveTo(X(e.ts), Y(e.m[key]))); x.stroke();
+  for (const e of pts) { x.fillStyle = CTXC[e.ctx] || '#8b97a6'; x.beginPath(); x.arc(X(e.ts), Y(e.m[key]), 4, 0, 7); x.fill(); }
+}
+
+/* ================= Kamera seçimi ================= */
+function camHint() {
+  $('camHint').textContent = CAM === 'rear'
+    ? 'Arka kamerada ekranı göremezsin: telefonu aynaya tut ya da başkasına tutturup oku. Başlatınca 6 sn geri sayım bipleri gelir, 6. sn sonunda flaş yanar. Flaş (torch) kontrolü iPhone Safari\'de çoğunlukla yok; Android Chrome\'da çalışır. Baz çizgisi her kamera için ayrı hesaplanır.'
+    : 'Ön kamera: ışık kaynağı ekran. Ekran yansıması göz bebeğini bozarsa arka kamera + flaş modunu dene.';
+}
+$('camSel').value = CAM; camHint();
+$('camSel').onchange = () => { CAM = $('camSel').value; localStorage.setItem('papil.cam', CAM); camHint(); };
+
+/* ================= Ayarlar ================= */
+$('chSel').value = CH;
+$('chSel').onchange = () => { CH = $('chSel').value; localStorage.setItem('papil.ch', CH); toast('Kanal: ' + (CH === 'red' ? 'kırmızı' : 'gri')); };
+$('btnExport').onclick = async () => {
+  const all = (await dbAll()).map(({ crop, ...rest }) => rest), json = JSON.stringify(all, null, 1);
+  const box = $('exportBox'); box.hidden = false; box.value = json; box.select();
+  try { await navigator.clipboard.writeText(json); toast('Panoya kopyalandı'); } catch (e) { toast('Metni elle kopyala'); }
+};
+$('btnWipe').onclick = async () => { if (confirm('Tüm ölçümler kalıcı olarak silinsin mi? Önce yedek aldığından emin ol.') && confirm('Emin misin? Bu geri alınamaz.')) { await dbClear(); renderHist(); checkBackup(); toast('Silindi'); } };
+$('resSel').value = RES[0] === 1280 ? '720' : '1080';
+$('resSel').onchange = () => { localStorage.setItem('papil.res', $('resSel').value); RES = $('resSel').value === '720' ? [1280, 720] : [1920, 1080]; toast('Çözünürlük bir sonraki ölçümde uygulanır'); };
+
+/* ================= Yedekleme ================= */
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+const markBackup = n => localStorage.setItem('papil.bk', JSON.stringify({ ts:Date.now(), n }));
+async function checkBackup() {
+  const all = await dbAll(), box = $('bk');
+  if (!all.length) { box.hidden = true; return; }
+  let bk = null; try { bk = JSON.parse(localStorage.getItem('papil.bk')); } catch (e) {}
+  const age = bk ? (Date.now() - bk.ts) / 864e5 : Infinity, fresh = bk ? all.length - bk.n : all.length;
+  if (age > 7 || fresh >= 7) {
+    $('bkText').textContent = bk ? `Son yedek ${Math.floor(age)} gün önce, ${fresh} yeni ölçüm yedeklenmedi. Verin yalnızca bu telefonda.` : `${all.length} ölçümün henüz yedeği yok. Verin yalnızca bu telefonda.`;
+    box.hidden = false;
+  } else box.hidden = true;
+}
+$('btnBackup').onclick = async () => {
+  const all = await dbAll(); if (!all.length) { toast('Kayıt yok'); return; }
+  download(`papil-yedek-${dayKey(Date.now())}.json`, JSON.stringify({ app:'papil', v:1, exported:Date.now(), sessions:all }), 'application/json');
+  markBackup(all.length); checkBackup(); toast('Yedek indirildi');
+};
+$('btnCsv').onclick = async () => {
+  const all = await dbAll(); if (!all.length) { toast('Kayıt yok'); return; }
+  const q = v => v == null ? '' : '"' + String(typeof v === 'number' ? +v.toFixed(4) : v).replace(/"/g, '""') + '"';
+  const head = ['tarih','baglam','kamera','goz','kalite','kasilma_pct','kontrol_dusus_pct','hiz_pct_sn','gecikme_ms','baz_oran','gurultu_pct','q','gecerli_kare','fps','uyku_sa','kafein','yorgunluk','nabiz','hrv','antrenman','sure_dk','bozucu','not','id'];
+  const rows = all.map(e => { const n = e.notes || {}, m = e.m;
+    return [new Date(e.ts).toISOString(), e.ctx, e.cam || 'front', e.eye, e.quality, m.constr, m.nullDrop, m.vmax, m.lat, m.base, m.noise, m.q, m.validFrac, m.fps, n.sleep, n.caf, n.fatigue, n.rhr, n.hrv, n.sess, n.dur, n.flag, n.txt, e.id].map(q).join(','); });
+  download(`papil-olcumler-${dayKey(Date.now())}.csv`, '﻿' + head.join(',') + '\n' + rows.join('\n'), 'text/csv');
+  toast('CSV indirildi');
+};
+$('btnImport').onclick = () => $('fileImp').click();
+$('fileImp').onchange = async ev => {
+  const file = ev.target.files[0]; if (!file) return;
+  try {
+    const j = JSON.parse(await file.text()), arr = Array.isArray(j) ? j : j.sessions; let c = 0;
+    for (const e of arr || []) if (e && e.id && e.ts && e.m) { await dbPut(e); c++; }
+    toast(c + ' ölçüm yüklendi'); renderHist(); checkBackup();
+  } catch (e) { toast('Dosya okunamadı'); }
+  ev.target.value = '';
+};
+checkBackup();
+
+/* ================= Yorum sistemi ================= */
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+const sdv = a => { if (a.length < 2) return NaN; const m = mean(a); return Math.sqrt(a.reduce((x, v) => x + (v - m) ** 2, 0) / (a.length - 1)); };
+function pearson(xs, ys) {
+  const n = xs.length; if (n < 3) return NaN;
+  const mx = mean(xs), my = mean(ys); let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
+  return sxx && syy ? sxy / Math.sqrt(sxx * syy) : NaN;
+}
+const dayKey = ts => new Date(ts).toLocaleDateString('sv-SE');            // YYYY-MM-DD, yerel gün
+const zComp = (all, e) => { const zs = ['constr', 'vmax'].map(k => zOf(all, e, k)).filter(v => v != null); return zs.length ? mean(zs) : null; };
+const sec = (t, h) => `<div class="card"><h2>${t}</h2>${h}</div>`;
+const zTxt = z => z == null ? '–' : (z > 0 ? '+' : '') + z.toFixed(1);
+const zCls = z => z == null ? '' : z <= -1 ? 'neg' : z >= 1 ? 'pos' : '';
+
+async function renderInsight() {
+  const all = await dbAll(), box = $('insight');
+  if (!all.length) { box.innerHTML = sec('Henüz ölçüm yok', '<p class="small">İlk ölçümünü yap ve kaydet. Yorum sistemi veri biriktikçe devreye girer. Bilgi sekmesinde ölçüm planı var.</p>'); return; }
+  const cam = all[all.length - 1].cam || 'front';
+  const mine = all.filter(e => (e.cam || 'front') === cam);
+  const okSab = e => e.ctx === 'sabah' && e.quality === 'good' && !(e.notes && e.notes.flag);
+  const sab = mine.filter(okSab), n = sab.length, now = Date.now(), out = [];
+  const camName = cam === 'rear' ? 'Arka kamera + flaş' : 'Ön kamera';
+
+  // 1. Veri yeterliliği
+  const stage = n < 5 ? `Baz çizgisi kuruluyor (${n}/5 güvenilir sabah ölçümü). Henüz z-skoru üretilmiyor.`
+    : n < 14 ? `Erken dönem (${n}/14). Z-skorları var ama gürültü tabanını hâlâ öğreniyorsun, yorumlar ön bilgidir.`
+    : `Yeterli veri (${n} güvenilir sabah ölçümü). Trend yorumları açık.`;
+  out.push(sec('Veri durumu', `<p class="lead">${stage}</p><p class="small">${camName} · toplam ${mine.length} ölçüm · ${mine.filter(e => e.quality !== 'good').length} güvenilmez (baza girmez)</p>`));
+
+  // 2. Son ölçüm
+  const last = mine[mine.length - 1], rd = readiness(all, last), nt = last.notes || {};
+  const zc = zOf(all, last, 'constr'), zv = zOf(all, last, 'vmax'), zb = zOf(all, last, 'base');
+  const warns = [];
+  if (last.ctx !== 'sabah') warns.push('Sabah dışı ölçüm: baz çizgisiyle birebir kıyaslanamaz.');
+  if (nt.caf === 'var') warns.push('Kafeinli ölçüm.');
+  if (nt.sleep != null && nt.sleep < 6) warns.push('Uyku 6 saatin altındaydı.');
+  if (nt.flag) warns.push(`Bozucu etki işaretli (${nt.flag}).`);
+  if (last.m.fps < 40) warns.push(`Örnekleme düşüktü (${last.m.fps.toFixed(0)} kare/sn): hız ve gecikme daha gürültülü.`);
+  const zbNote = zb == null ? '' : zb >= 1 ? ' Karanlıkta çap baz çizginden geniş: uyarılmışlık/sempatik ton yüksek olabilir, tek başına yorumlama.'
+    : zb <= -1 ? ' Karanlıkta çap baz çizginden dar.' : '';
+  out.push(sec(`Son ölçüm · ${fmtD(last.ts)}`,
+    `<p class="lead">${rd.text}</p>
+     <p class="small">Kasılma z <span class="z ${zCls(zc)}">${zTxt(zc)}</span> · Hız z <span class="z ${zCls(zv)}">${zTxt(zv)}</span> · Başlangıç çapı z <span class="z ${zCls(zb)}">${zTxt(zb)}</span>.${zbNote}</p>
+     ${warns.length ? '<p class="small" style="color:var(--warn)">' + warns.join(' ') + '</p>' : ''}`));
+
+  // 3. Gürültü tabanı
+  const cvals = sab.map(e => e.m.constr), groups = {};
+  for (const e of mine.filter(x => x.quality === 'good')) { const k = dayKey(e.ts) + e.ctx; (groups[k] = groups[k] || []).push(e.m.constr); }
+  const sds = Object.values(groups).filter(g => g.length >= 2).map(sdv);
+  let nz = '';
+  if (n >= 3) nz += `<p class="small">Sabah kasılması: ort. ${mean(cvals).toFixed(1)}%, günler arası SD ${sdv(cvals).toFixed(1)} puan (değişkenlik %${(sdv(cvals) / mean(cvals) * 100).toFixed(0)}).</p>`;
+  nz += sds.length ? `<p class="small">Aynı gün tekrar ölçümler arası SD: <b>${mean(sds).toFixed(1)} puan</b> (${sds.length} gün). Günlük farklar bunun belirgin üstünde değilse sinyal değil gürültüdür.</p>`
+    : '<p class="small">Aynı gün birden fazla ölçüm yok: yöntemin kendi gürültüsü bilinmiyor. İlk 2 haftada bazı sabahlar arka arkaya 3 ölçüm al.</p>';
+  out.push(sec('Gürültü tabanı', nz));
+
+  // 4. Düşük seri
+  const byDay = new Map(); for (const e of sab) byDay.set(dayKey(e.ts), e);
+  const days = [...byDay.values()].sort((a, b) => b.ts - a.ts);
+  let streak = 0; for (const e of days) { const z = zComp(all, e); if (z != null && z <= -1) streak++; else break; }
+  const sm = streak === 0 ? 'Son sabah ölçümü baz çizgisinin altında değil.'
+    : streak === 1 ? 'Son sabah ölçümü baz altında. Tek gün, anlamlı sayma; yarına bak.'
+    : streak === 2 ? 'Üst üste 2 sabah baz altında. İzle; uyku, stres ve yük ile karşılaştır.'
+    : `Üst üste ${streak} sabah baz altında. Birikmiş yorgunluk olabilir: nabız, HRV ve hislerinle karşılaştır, yükü gözden geçir.`;
+  out.push(sec('Düşük seri', `<p class="lead">${sm}</p>`));
+
+  // 5. Haftalık tablo + son 7 gün kayması
+  let rows = '';
+  for (let k = 0; k < 8; k++) {
+    const hi = now - k * 7 * 864e5, lo = hi - 7 * 864e5, b = sab.filter(e => e.ts > lo && e.ts <= hi);
+    if (!b.length) continue;
+    rows += `<tr><td>${k === 0 ? 'Son 7 gün' : k + ' hafta önce'}</td><td>${b.length}</td><td>${mean(b.map(e => e.m.constr)).toFixed(1)}%</td><td>${mean(b.map(e => e.m.vmax)).toFixed(0)}</td><td>${mean(b.map(e => e.m.base)).toFixed(2)}</td></tr>`;
+  }
+  const l7 = sab.filter(e => e.ts > now - 7 * 864e5), pr = sab.filter(e => e.ts <= now - 7 * 864e5 && e.ts > now - 28 * 864e5);
+  let shift = '<p class="small">Haftalık kayma için son 7 günde ≥3, önceki 21 günde ≥5 güvenilir sabah ölçümü gerekir.</p>';
+  if (l7.length >= 3 && pr.length >= 5) {
+    const d = key => { const s = sdv(pr.map(e => e.m[key])); return s > 0 ? (mean(l7.map(e => e.m[key])) - mean(pr.map(e => e.m[key]))) / s : 0; };
+    const dc = d('constr'), dv = d('vmax');
+    const w = x => Math.abs(x) < 0.5 ? 'değişmedi' : x > 0 ? `yükseldi (+${x.toFixed(1)} SD)` : `düştü (${x.toFixed(1)} SD)`;
+    shift = `<p class="lead">Son 7 günün ortalaması önceki 3 haftaya göre: kasılma ${w(dc)}, hız ${w(dv)}.</p>`;
+  }
+  out.push(sec('Haftalık seyir (sabah, güvenilir)', shift + (rows ? `<table><tr><th></th><th>n</th><th>kasılma</th><th>hız</th><th>baz</th></tr>${rows}</table>` : '')));
+
+  // 6. Antrenman etkisi ve dönüş süresi
+  const trn = mine.filter(e => e.ctx === 'antrenman' && e.quality === 'good' && e.notes && e.notes.sess);
+  const sabAll = mine.filter(e => e.ctx === 'sabah' && e.quality === 'good').sort((a, b) => a.ts - b.ts);
+  const gr = {};
+  for (const t of trn) {
+    const za = zComp(all, t); if (za == null) continue;
+    const g = gr[t.notes.sess] = gr[t.notes.sess] || { za:[], drop:0, ret:[], none:0 };
+    g.za.push(za);
+    if (za <= -1) {
+      g.drop++;
+      const nxt = sabAll.filter(e => e.ts > t.ts && e.ts <= t.ts + 7 * 864e5).find(e => { const z = zComp(all, e); return z != null && z >= -1; });
+      if (nxt) g.ret.push((nxt.ts - t.ts) / 864e5); else g.none++;
+    }
+  }
+  const trows = Object.entries(gr).map(([s, g]) => `<tr><td>${s}</td><td>${g.za.length}</td><td>${zTxt(mean(g.za))}</td><td>${g.drop}/${g.za.length}</td><td>${g.ret.length ? mean(g.ret).toFixed(1) + ' gün' : (g.drop ? '>7 gün/veri yok' : '–')}</td></tr>`).join('');
+  out.push(sec('Antrenman sonrası düşüş ve dönüş',
+    trows ? `<table><tr><th>Seans</th><th>n</th><th>akut z</th><th>düşen</th><th>dönüş</th></tr>${trows}</table>
+      <p class="small">Akut z: antrenman sonrası ölçümün sabah baz çizgisine göre skoru. Dönüş: z ≤ −1 düşen seanslardan sonra ilk sabah z ≥ −1 olana kadar geçen süre. Ölçüm saati farkı sonucu etkileyebilir.</p>`
+      : '<p class="small">Henüz analiz edilebilir antrenman sonrası ölçüm yok. "Antrenman sonrası" bağlamıyla ölç, seans bölgesini notla; baz çizgisi (5 sabah) oluşmuş olmalı.</p>'));
+
+  // 7. HRV / nabız uyumu
+  const pr2 = sab.filter(e => e.notes && e.notes.hrv != null), pr3 = sab.filter(e => e.notes && e.notes.rhr != null);
+  const rtxt = (arr, key, nm, exp) => {
+    if (arr.length < 10) return `<p class="small">${nm}: ${arr.length}/10 çift. Henüz yorumlanmaz.</p>`;
+    const r = pearson(arr.map(e => e.m[key]), arr.map(e => e.notes[nm === 'HRV' ? 'hrv' : 'rhr']));
+    const ok = exp > 0 ? r > 0.3 : r < -0.3;
+    return `<p class="small">${key === 'constr' ? 'Kasılma' : 'Hız'} ↔ ${nm}: r = <b>${r.toFixed(2)}</b> (n=${arr.length}) · ${ok ? 'beklenen yönde' : Math.abs(r) < 0.3 ? 'belirgin ilişki yok' : 'beklenenin tersi'}</p>`;
+  };
+  out.push(sec('HRV ve nabız ile uyum',
+    rtxt(pr2, 'constr', 'HRV', 1) + rtxt(pr2, 'vmax', 'HRV', 1) + rtxt(pr3, 'constr', 'nabız', -1) + rtxt(pr3, 'vmax', 'nabız', -1) +
+    '<p class="small">Beklenti: HRV yüksek günlerde kasılma/hız da yüksek, dinlenme nabzı yüksek günlerde düşük. Uyum yoksa Papil\'in ek bilgi taşıdığı kanıtlanmış olmaz.</p>'));
+
+  box.innerHTML = out.join('');
+}
+</script>
+</body>
+</html>
