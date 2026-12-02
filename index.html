@@ -75,7 +75,7 @@
     <div class="card" id="prep">
       <h2>Hazırlık</h2>
       <ol>
-        <li>Oda loş, ekran parlaklığı en yüksekte, otomatik parlaklık kapalı.</li>
+        <li>Oda loş ama tamamen karanlık değil: kamera gözü görebilmeli. Ekran parlaklığı en yüksekte, otomatik parlaklık kapalı.</li>
         <li>Telefon yüzüne ~25 cm, ön kameraya bak. Her gün aynı saat, aynı mesafe, kafeinden önce.</li>
         <li>Ölçüm 13 sn: 3 sn hazırlık, 6 sn loş, 4 sn beyaz ışık. Gözünü kırpma.</li>
       </ol>
@@ -93,6 +93,7 @@
         <p class="verdict" id="verdict"></p>
         <div id="verdictText" class="small"></div>
         <p id="readiness" style="margin:10px 0 0;font-weight:600"></p>
+        <ul id="why" class="small" style="margin:8px 0 0;padding-left:18px"></ul>
       </div>
       <div class="card">
         <h2>Metrikler <span class="small" id="bestEyeNote"></span></h2>
@@ -108,6 +109,11 @@
         <h2>Gözün yakın çekimi</h2>
         <div class="crops" id="crops"></div>
         <p class="small">Mavi daire: tahmin edilen gözbebeği, sarı: iris.</p>
+      </div>
+      <div class="card">
+        <h2>Teşhis özeti (Claude'a yapıştır)</h2>
+        <textarea id="summary" readonly></textarea>
+        <button class="ghost" id="btnCopySum" style="padding:10px">Kopyala</button>
       </div>
       <div class="card" id="noteCard">
         <h2>Notlar ve kayıt</h2>
@@ -157,7 +163,13 @@
     <div class="card">
       <h2>Ayarlar ve veri</h2>
       <label>Gözbebeği ayrımında kanal</label>
-      <select id="chSel"><option value="gray">Gri ton (varsayılan)</option><option value="red">Kırmızı kanal (koyu iris için dene)</option></select>
+      <select id="chSel"><option value="red">Kırmızı kanal (varsayılan, kahverengi iris)</option><option value="gray">Gri ton (açık renk iris)</option></select>
+      <label>Ölçüm yöntemi</label>
+      <select id="mdSel"><option value="color">Renk tabanlı (varsayılan, ekran yansımasına dayanıklı)</option><option value="center">Merkez parlaklığı (eski, koyu iris için)</option><option value="edge">Kenar bulma (eski, açık renk iris)</option></select>
+      <label>Beyaz ışık alanı (ekran yansıması gözbebeğine düşüyorsa "alt yarı" dene)</label>
+      <select id="stSel"><option value="full">Tüm ekran</option><option value="low">Yalnız alt yarı</option></select>
+      <label>Loş faz ekran parlaklığı (karanlık fazda göz görünmüyorsa artır)</label>
+      <select id="dimSel"><option value="#303030">Koyu (gözbebeği en geniş, kamera zorlanır)</option><option value="#606060">Orta (varsayılan)</option><option value="#808080">Aydınlık</option><option value="#a0a0a0">Çok aydınlık</option></select>
       <label>Kamera çözünürlüğü (kare hızı düşükse 720p dene)</label>
       <select id="resSel"><option value="1080">1080p (varsayılan)</option><option value="720">720p</option></select>
       <button id="btnBackup">Yedeği indir (JSON, tüm veri)</button>
@@ -255,7 +267,12 @@ const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/f
 const CD_MS = 3000, DARK_MS = 6000, FLASH_MS = 4000;
 const IRIS = { A:{c:468, ring:[469,470,471,472]}, B:{c:473, ring:[474,475,476,477]} };
 const LIDS = [ {up:159, lo:145, c1:33, c2:133}, {up:386, lo:374, c1:362, c2:263} ];
-let CH = localStorage.getItem('papil.ch') === 'red' ? 'red' : 'gray';
+let CH = localStorage.getItem('papil.ch') === 'gray' ? 'gray' : 'red';   // varsayılan kırmızı: kahverengi irişte gözbebeği kontrastı çok daha iyi
+const _md = localStorage.getItem('papil.md3');                                // yeni anahtar: renk tabanlı yöntem varsayılan oldu
+let MD = (_md === 'edge' || _md === 'center' || _md === 'color') ? _md : 'color';    // ölçüm yöntemi
+let ST = localStorage.getItem('papil.st') === 'low' ? 'low' : 'full';       // beyaz alan şekli
+const QMIN = () => MD === 'center' ? 0.4 : MD === 'color' ? 1.2 : 1.5;
+let DIM = localStorage.getItem('papil.dim') || '#606060';                  // loş faz ekran rengi: kamera gözü görebilmeli
 
 let CAM = localStorage.getItem('papil.cam') === 'rear' ? 'rear' : 'front';
 let RES = localStorage.getItem('papil.res') === '720' ? [1280, 720] : [1920, 1080];
@@ -372,22 +389,67 @@ function geom(lm, k, W, H) {
 const work = document.createElement('canvas');
 const wctx = work.getContext('2d', { willReadFrequently:true });
 const med8 = arr => { const s = Uint8Array.from(arr).sort(); return s.length ? s[s.length >> 1] : 0; };
+/* Gözbebeği: iris merkezi etrafında küçük bir arama ile "içi koyu, çevresi açık" en iyi daireyi bul.
+   Eşik/Otsu yok; tek bir gürültülü piksele bağlı değil. q = etki büyüklüğü (kontrast / gürültü). */
+function fitPupil(gray, mask, size, half, R) {
+  const STEP = 0.5, nb = Math.ceil(R * 0.85 / STEP) + 1;
+  const yMax = 0.7 * R, wBins = Math.max(4, Math.round(0.15 * R / STEP));
+  const kMin = Math.max(2, Math.round(0.06 * R / STEP)), kMax = Math.min(nb - 5, Math.round(0.8 * R / STEP));
+  if (kMax <= kMin) return null;
+  const px = [], py = [], pv = [];
+  let discN = 0, masked = 0;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const dx = x + 0.5 - half, dy = y + 0.5 - half;
+    if (Math.hypot(dx, dy) > R * 0.85) continue;
+    discN++;
+    const i = y * size + x;
+    if (mask[i]) { masked++; continue; }
+    if (Math.abs(dy) > yMax) continue;                      // göz kapağı/kirpik bölgesi
+    px.push(dx); py.push(dy); pv.push(gray[i]);
+  }
+  const n = px.length, mf = discN ? masked / discN : 1;
+  if (n < 80) return null;
+  const c = new Float64Array(nb), s = new Float64Array(nb), s2 = new Float64Array(nb);
+  const cs = R * 0.08;
+  let best = null;
+  for (let oy = -3; oy <= 3; oy++) for (let ox = -3; ox <= 3; ox++) {
+    const cx = ox * cs, cy = oy * cs;
+    c.fill(0); s.fill(0); s2.fill(0);
+    for (let i = 0; i < n; i++) {
+      const b = Math.floor(Math.hypot(px[i] - cx, py[i] - cy) / STEP);
+      if (b < nb) { c[b]++; s[b] += pv[i]; s2[b] += pv[i] * pv[i]; }
+    }
+    for (let b = 1; b < nb; b++) { c[b] += c[b-1]; s[b] += s[b-1]; s2[b] += s2[b-1]; }
+    for (let k = kMin; k <= kMax; k++) {
+      const e = Math.min(nb - 1, k + wBins), nIn = c[k], nAn = c[e] - c[k];
+      if (nIn < 8 || nAn < 20) continue;
+      const mIn = s[k] / nIn, mAn = (s[e] - s[k]) / nAn, con = mAn - mIn;
+      if (!best || con > best.con) {
+        best = { con, k, cx, cy, vIn:s2[k] / nIn - mIn * mIn, vAn:(s2[e] - s2[k]) / nAn - mAn * mAn };
+      }
+    }
+  }
+  if (!best) return { ratio:NaN, q:0, valid:false, r:0, ox:0, oy:0, mf };
+  const q = best.con / Math.sqrt(Math.max(1, (best.vIn + best.vAn) / 2));
+  const r = (best.k + 1) * STEP, ratio = r / R;
+  const valid = q >= 1.5 && best.con >= 6 && ratio >= 0.15 && ratio <= 0.8 && mf < 0.5;
+  return { ratio, q, valid, r, ox:best.cx, oy:best.cy, mf };
+}
 function estimate(g, W, H) {
   const half = Math.ceil(g.R * 1.05), size = half * 2;
   if (size < 12 || g.cx - half < 0 || g.cy - half < 0 || g.cx + half > W || g.cy + half > H) return null;
   work.width = size; work.height = size;
   wctx.drawImage(video, g.cx - half, g.cy - half, size, size, 0, 0, size, size);
   const data = wctx.getImageData(0, 0, size, size).data;
-  const N = size * size, gray = new Uint8Array(N), dd = new Float32Array(N);
-  const disc = [];
+  if (MD === 'color') return colorProxy(data, size, half, g.R);
+  const N = size * size, gray = new Uint8Array(N), disc = [];
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const i = y * size + x, p = i * 4;
     gray[i] = CH === 'red' ? data[p] : (data[p] * 299 + data[p+1] * 587 + data[p+2] * 114) / 1000 | 0;
-    dd[i] = Math.hypot(x + 0.5 - half, y + 0.5 - half);
-    if (dd[i] <= g.R * 0.95) disc.push(gray[i]);
+    if (Math.hypot(x + 0.5 - half, y + 0.5 - half) <= g.R * 0.95) disc.push(gray[i]);
   }
   if (disc.length < 80) return null;
-  // Yansıma maskesi: sabit yüzde yerine, iris içeriğine göre aykırı parlak pikseller (+1 px genişletme).
+  // Yansıma maskesi: iris içeriğine göre aykırı parlak pikseller (+1 px genişletme)
   const med = med8(disc), mad = med8(disc.map(v => Math.abs(v - med)));
   const refT = med + Math.max(40, 4 * 1.4826 * mad);
   const m1 = new Uint8Array(N), mask = new Uint8Array(N);
@@ -400,45 +462,117 @@ function estimate(g, W, H) {
     }
     mask[y * size + x] = hit;
   }
-  const hist = new Uint32Array(256); let m = 0, sum = 0;
-  for (let i = 0; i < N; i++) if (dd[i] <= g.R * 0.95 && !mask[i]) { hist[gray[i]]++; m++; sum += gray[i]; }
-  const mf = 1 - m / disc.length;
-  if (m < 80) return null;
-  // Otsu eşiği (koyu / açık sınıf)
-  let w0 = 0, s0 = 0, best = -1, thr = 0;
-  for (let v = 0; v < 256; v++) {
-    w0 += hist[v]; s0 += v * hist[v];
-    const w1 = m - w0; if (w0 === 0 || w1 === 0) continue;
-    const m0 = s0 / w0, mm1 = (sum - s0) / w1, vb = w0 * w1 * (m0 - mm1) ** 2;
-    if (vb > best) { best = vb; thr = v; }
+  return MD === 'edge' ? fitPupil(gray, mask, size, half, g.R) : centerProxy(gray, mask, size, half, g.R);
+}
+/* Merkez parlaklığı vekili: kenar aramaz. Orta bölge (0.3–0.6 R) ile dış iris halkası (0.65–0.85 R) ortalama parlaklık oranı.
+   Gözbebeği büyükken orta bölge koyu (oran yüksek), küçülünce iris dokusuyla dolar (oran düşer). Oran, ışık değişiminden büyük ölçüde bağımsızdır.
+   Dönen değer gözbebeği oranı DEĞİL, bir vekildir: yalnızca kendi baz çizgin ve ışık öncesi/sonrası değişim için anlamlı. */
+function centerProxy(gray, mask, size, half, R) {
+  const yMax = 0.7 * R;
+  let sM = 0, nM = 0, sO = 0, nO = 0, s2M = 0, s2O = 0, discN = 0, masked = 0;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const dx = x + 0.5 - half, dy = y + 0.5 - half, d = Math.hypot(dx, dy) / R;
+    if (d > 0.85) continue;
+    discN++;
+    const i = y * size + x;
+    if (mask[i]) { masked++; continue; }
+    if (Math.abs(dy) > yMax) continue;
+    const v = gray[i];
+    if (d >= 0.3 && d <= 0.6) { sM += v; s2M += v * v; nM++; }
+    else if (d >= 0.65) { sO += v; s2O += v * v; nO++; }
   }
-  // Radyal profil: merkezden başlayıp koyu oranı ≥ 0.5 olan en büyük yarıçap = gözbebeği
-  const NB = 20, tot = new Float32Array(NB), dark = new Float32Array(NB);
+  const mf = discN ? masked / discN : 1;
+  if (nM < 25 || nO < 40) return { ratio:NaN, q:0, valid:false, r:0, ox:0, oy:0, mf };
+  const M = sM / nM, O = sO / nO;
+  const vM = s2M / nM - M * M, vO = s2O / nO - O * O;
+  const q = Math.max(0, O - M) / Math.sqrt(Math.max(1, (vM + vO) / 2));
+  const ratio = O / Math.max(M, 3);
+  const valid = M >= 2 && O >= 12 && ratio >= 0.8 && ratio <= 8 && mf < 0.5;
+  return { ratio, q, valid, r:0.45 * R, ox:0, oy:0, mf };
+}
+
+/* Renk tabanlı yöntem (varsayılan). Ekran yansıması gözbebeğine düşünce eski yöntemler çöküyordu; sebep iki şey:
+   (1) yansıma "iris medyanından parlak" diye aranıyordu, ama medyan yansımayla kirli olunca eşik kayıyordu,
+   (2) yansımalı kareler tamamen atılıyordu, yani tam kasılmanın görüldüğü ışık fazı karelerinin çoğu kayboluyordu.
+   Burada: yansıma RENKLE bulunur (çok parlak ve renksiz/beyaz; iris ise kahverengi, yani renkli),
+   maskelenen pikseller gözbebeğinin simetrisinden (merkeze göre karşı piksel) doldurulur, gözbebeği alanı
+   "yarı-genlik" eşiğiyle sayılır ve alandan yarıçap/iris oranı hesaplanır.
+   Başarısız karede nedeni (why) kaydedilir: refl=yansıma çok büyük, size=göz küçük, nopup=gözbebeği ayrılmadı,
+   off=bulunan koyu bölge merkezde değil (kirpik/gölge), ok=geçerli. */
+function colorProxy(data, size, half, R) {
+  const N = size * size, yMax = 0.7 * R;
+  const gray = new Uint8Array(N), val = new Uint8Array(N), chr = new Uint8Array(N), dd = new Float32Array(N), dyv = new Float32Array(N);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x, p = i * 4, r = data[p], g = data[p+1], b = data[p+2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    gray[i] = CH === 'red' ? r : (r * 299 + g * 587 + b * 114) / 1000 | 0;
+    val[i] = mx; chr[i] = mx - mn;
+    const dx = x + 0.5 - half, dy = y + 0.5 - half; dd[i] = Math.hypot(dx, dy) / R; dyv[i] = dy;
+  }
+  // 1) temiz iris referansı: dış halka (gözbebeği oraya ulaşmaz, yansıma da çoğunlukla içeride kalır)
+  const ringV = [], ringC = [];
+  for (let i = 0; i < N; i++) if (dd[i] >= 0.62 && dd[i] <= 0.9 && Math.abs(dyv[i]) <= yMax) { ringV.push(val[i]); ringC.push(chr[i]); }
+  if (ringV.length < 40) return { ratio:NaN, q:0, valid:false, r:0, ox:0, oy:0, mf:1, why:'size' };
+  const Vi = med8(ringV), Ci = med8(ringC);
+  // 2) yansıma: çok parlak (sıkışmış beyaz) VEYA iristen belirgin parlak ve renksiz (renk doygunluğu düşük)
+  const m1 = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
-    if (dd[i] > g.R * 0.95 || mask[i]) continue;
-    const b = Math.min(NB - 1, Math.floor(dd[i] / g.R * NB));
-    tot[b]++; if (gray[i] <= thr) dark[b]++;
+    if (dd[i] > 0.95) continue;
+    if (val[i] >= 235 || (val[i] > Vi + 40 && chr[i] < 0.5 * val[i] && chr[i] < Ci + 25)) m1[i] = 1;
   }
-  const frac = b => tot[b] ? dark[b] / tot[b] : 0;
-  let b = 0;
-  while (b < NB && (tot[b] === 0 || frac(b) >= 0.5)) b++;
-  if (b === 0) return { ratio:NaN, q:0, valid:false, r:0, mf };
-  let r;
-  if (b >= NB) r = g.R;
-  else {
-    const f0 = frac(b - 1), f1 = frac(b);
-    const c0r = (b - 0.5) / NB * g.R, c1r = (b + 0.5) / NB * g.R;
-    r = c0r + (f0 - 0.5) / Math.max(1e-6, f0 - f1) * (c1r - c0r);
+  const mask = new Uint8Array(N), tmp = new Uint8Array(N);          // 5x5 genişletme: yansıma halesini de kapsa
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let h = 0; for (let k = -2; k <= 2 && !h; k++) { const xx = x + k; if (xx >= 0 && xx < size && m1[y * size + xx]) h = 1; } tmp[y * size + x] = h;
   }
-  const ratio = r / g.R;
-  // Kalite q: gözbebeği içindeki koyu oranı − dışındaki koyu oranı.
-  // Yapısız dokuda ≈0, gerçek gözbebeğinde yüksek (Otsu ayrışmasının aksine rastgele dokuyla yanıltılamaz).
-  const rb = ratio * NB, inEnd = Math.max(1, Math.floor(rb)), outStart = Math.ceil(rb);
-  let it = 0, id = 0, ot = 0, od = 0;
-  for (let i = 0; i < NB; i++) { if (i < inEnd) { it += tot[i]; id += dark[i]; } else if (i >= outStart) { ot += tot[i]; od += dark[i]; } }
-  const q = (it && ot) ? id / it - od / ot : 0;
-  const valid = q >= 0.3 && ratio >= 0.15 && ratio <= 0.85 && mf < 0.5;
-  return { ratio, q, valid, r, mf };
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let h = 0; for (let k = -2; k <= 2 && !h; k++) { const yy = y + k; if (yy >= 0 && yy < size && tmp[yy * size + x]) h = 1; } mask[y * size + x] = h;
+  }
+  // 3) maskeli pikseli merkeze göre karşı pikselden doldur (gözbebeği/iris merkezde simetrik)
+  const g2 = Uint8Array.from(gray), ok = new Uint8Array(N);
+  let nAll = 0, nMask = 0, nFill = 0;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x;
+    if (dd[i] > 0.8 || Math.abs(dyv[i]) > yMax) continue;
+    nAll++;
+    if (!mask[i]) { ok[i] = 1; continue; }
+    nMask++;
+    const j = (size - 1 - y) * size + (size - 1 - x);
+    if (!mask[j]) { g2[i] = gray[j]; ok[i] = 1; nFill++; }
+  }
+  const mf = nAll ? (nMask - nFill) / nAll : 1;            // doldurulamayan (gerçekten kayıp) oran
+  const rawMf = nAll ? nMask / nAll : 1;                       // ham maske oranı: çok büyükse doldurma da güvenilmez
+  if (nAll < 80) return { ratio:NaN, q:0, valid:false, r:0, ox:0, oy:0, mf, why:'size' };
+  if (mf >= 0.6 || rawMf >= 0.4) return { ratio:NaN, q:0, valid:false, r:0, ox:0, oy:0, mf, why:'refl' };
+  // 4) iris parlaklığı (dış halka, yansıma hariç) ve gözbebeği koyuluğu (merkez, düşük yüzdelik)
+  const ringG = [], cenG = [];
+  for (let i = 0; i < N; i++) {
+    if (mask[i] && !ok[i]) continue;
+    if (dd[i] >= 0.62 && dd[i] <= 0.85 && Math.abs(dyv[i]) <= yMax) ringG.push(g2[i]);
+    if (dd[i] <= 0.35) cenG.push(g2[i]);
+  }
+  if (ringG.length < 30 || cenG.length < 15) return { ratio:NaN, q:0, valid:false, r:0, ox:0, oy:0, mf, why:'refl' };
+  const sortedC = Uint8Array.from(cenG).sort(), Dk = sortedC[Math.floor(0.15 * sortedC.length)];
+  const Li = med8(ringG), thr = Dk + 0.5 * (Li - Dk);
+  if (Li - Dk < 10 || Li < 15) return { ratio:NaN, q:Math.max(0, Li - Dk) / 10, valid:false, r:0, ox:0, oy:0, mf, why:'nopup' };
+  // 5) gözbebeği alanı: eşik altı pikseller (iris dış halkasına kadar), alandan yarıçap
+  let nP = 0, sx = 0, sy = 0, sP = 0, s2P = 0, sI = 0, s2I = 0, nI = 0;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x;
+    if (!ok[i]) continue;
+    const v = g2[i];
+    if (v < thr) { nP++; sx += x + 0.5 - half; sy += y + 0.5 - half; sP += v; s2P += v * v; }
+    else if (dd[i] >= 0.62) { nI++; sI += v; s2I += v * v; }
+  }
+  const nOk = nAll - (nMask - nFill);
+  if (nP < 10 || nI < 20) return { ratio:NaN, q:0, valid:false, r:0, ox:0, oy:0, mf, why:'nopup' };
+  const cx = sx / nP, cy = sy / nP;
+  const areaP = nP * (nAll / nOk);                                   // kayıp pikselleri orantıyla ekle
+  const r = Math.sqrt(areaP / Math.PI), ratio = r / R;
+  const mP = sP / nP, mI = sI / nI, vP = s2P / nP - mP * mP, vI = s2I / nI - mI * mI;
+  const q = Math.max(0, mI - mP) / Math.sqrt(Math.max(1, (vP + vI) / 2));
+  const off = Math.hypot(cx, cy) / R > 0.4;
+  const valid = !off && ratio >= 0.15 && ratio <= 0.8 && mI - mP >= 10 && mf < 0.5;
+  return { ratio, q, valid, r, ox:cx, oy:cy, mf, why: valid ? 'ok' : off ? 'off' : (mf >= 0.5 ? 'refl' : 'nopup') };
 }
 
 /* ================= Önizleme ================= */
@@ -447,8 +581,8 @@ function updatePreviewStatus(out) {
   if (!out.A) { setStatus('Yüz bulunamadı. Telefonu yüzüne tut.'); $('btnRun').disabled = true; return; }
   if (!okA && !okB) { setStatus('Yüz var ama göz çok küçük/kenarda. Biraz yaklaş, ortala.'); $('btnRun').disabled = true; return; }
   const R = Math.round((out.A.g.R + out.B.g.R) / 2);
-  const s = [out.A.est, out.B.est].map(e => e ? e.q.toFixed(2) : '–').join(' / ');
-  setStatus(`Gözler bulundu · iris ≈ ${R} px · kalite ${s} · ${live.fps.toFixed(0)} kare/sn işleniyor (kamera ${camFps ? Math.round(camFps) : '?'})`, 'ok');
+  const s = [out.A.est, out.B.est].map(e => e ? e.q.toFixed(1) : '–').join(' / ');
+  setStatus(`Gözler bulundu · iris ≈ ${R} px · kalite ${s} (≥${QMIN()} iyi) · ${live.fps.toFixed(0)} kare/sn işleniyor (kamera ${camFps ? Math.round(camFps) : '?'})`, 'ok');
   $('btnRun').disabled = false;
 }
 
@@ -459,30 +593,41 @@ function startRun() {
   const ov = $('overlay'); ov.style.display = 'flex';
   const setBg = (bg, txt='', hint='') => { ov.style.background = bg; $('ovtext').textContent = txt; $('ovhint').textContent = hint; };
   rec = { samples:[], phase:'cd', t0:0, lightT:null, crops:{ A:{}, B:{} } };
-  setBg('#303030', String(cdMs / 1000), rear ? 'Arka kameraya bak (ayna), gözünü kırpma' : 'Kameraya bak, gözünü kırpma');
+  setBg(DIM, String(cdMs / 1000), rear ? 'Arka kameraya bak (ayna), gözünü kırpma' : 'Kameraya bak, gözünü kırpma');
   let n = cdMs / 1000;
   if (rear) beep(660);                                  // iOS/Safari'de sesi kullanıcı dokunuşuyla aç
   const iv = setInterval(() => { n--; if (n > 0) { $('ovtext').textContent = String(n); if (rear) beep(660); } }, 1000);
   setTimeout(() => {
     clearInterval(iv);
+    lockExposure();
     rec.phase = 'dark'; rec.t0 = performance.now();
-    setBg('#303030', '', rear ? '' : 'Kameraya bak');
+    setBg(DIM, '', rear ? '' : 'Kameraya bak');
     if (rear) beep(990, 250);
     setTimeout(async () => {
       if (rear) { await setTorch(true); beep(1320, 250); }  // torch gerçekten yandıktan sonra ışık başlangıcı
       rec.lightT = performance.now() - rec.t0;
       rec.phase = 'flash';
-      if (!rear) setBg('#ffffff');
+      if (!rear) { if (ST === 'low') { ov.style.background = `linear-gradient(to bottom, ${DIM} 0%, ${DIM} 45%, #fff 45%, #fff 100%)`; } else setBg('#ffffff'); }
     }, DARK_MS);
     setTimeout(() => finishRun(), DARK_MS + FLASH_MS);
   }, cdMs);
+}
+/* Pozu kilitlemeyi dene (ışık gelince kamera pozu değiştirip parlaklık oranlarını bozmasın). Desteklenmiyorsa sessizce geçer. */
+async function lockExposure() {
+  try {
+    const tr = stream && stream.getVideoTracks()[0]; if (!tr) return;
+    const cp = tr.getCapabilities ? tr.getCapabilities() : {};
+    const modes = cp.exposureMode || [];
+    if (modes.includes('manual')) await tr.applyConstraints({ advanced:[{ exposureMode:'manual' }] });
+    else if (modes.includes('locked')) await tr.applyConstraints({ advanced:[{ exposureMode:'locked' }] });
+  } catch (e) { /* desteklenmiyor */ }
 }
 function recordSample(now, out) {
   if (rec.phase === 'cd') return;
   const t = now - rec.t0, s = { t, phase:rec.phase };
   for (const k of ['A','B']) {
     const e = out[k] && out[k].est;
-    s[k] = e ? { ratio:e.ratio, q:e.q, valid:e.valid, ap:out[k].g.ap } : null;
+    s[k] = e ? { ratio:e.ratio, q:e.q, valid:e.valid, ap:out[k].g.ap, why:e.why || (e.valid ? 'ok' : 'nopup'), mf:e.mf } : null;
   }
   rec.samples.push(s);
   if (rec.phase === 'dark' && t >= DARK_MS - 800) cap('dark', out);
@@ -498,7 +643,7 @@ function cap(which, out) {
     x.drawImage(video, g.cx - half, g.cy - half, half * 2, half * 2, 0, 0, S, S);
     x.lineWidth = 2;
     x.strokeStyle = '#ffeb3b'; x.beginPath(); x.arc(S/2, S/2, g.R * sc, 0, 7); x.stroke();
-    x.strokeStyle = '#4dd0e1'; x.beginPath(); x.arc(S/2, S/2, Math.max(1, est.r * sc), 0, 7); x.stroke();
+    x.strokeStyle = '#4dd0e1'; x.beginPath(); x.arc(S/2 + est.ox * sc, S/2 + est.oy * sc, Math.max(1, est.r * sc), 0, 7); x.stroke();
     rec.crops[k][which] = c;
   }
 }
@@ -525,7 +670,12 @@ function analyzeEye(samples, k, T0 = DARK_MS) {
   if (sw % 2 === 0) sw++;
   const open = s => !(s[k].ap < 0.7 * apMed);                       // göz kırpma / yarı kapalı kareleri ele
   const good = all.filter(s => s[k].valid && open(s));
+  // Tanı: hangi fazda kaç kare geçerli, geçersizler neden geçersiz (yansıma mı, gözbebeği ayrılmadı mı)
+  const phF = ph => { const a = samples.filter(s => s.phase === ph); return a.length ? a.filter(s => s[k] && s[k].valid && open(s)).length / a.length : NaN; };
+  const whyN = {}; for (const s of all) if (!s[k].valid) whyN[s[k].why || 'nopup'] = (whyN[s[k].why || 'nopup'] || 0) + 1;
   const out = { total:samples.length, validN:good.length, validFrac:samples.length ? good.length / samples.length : 0,
+    darkValid: phF('dark'), flashValid: phF('flash'), whyN,
+    noEye: samples.length ? (samples.length - all.length) / samples.length : 0,
     blinkFrac: all.length ? all.filter(s => !open(s)).length / all.length : 0,
     q: all.length ? all.reduce((a, s) => a + s[k].q, 0) / all.length : 0,
     series: smooth(good.map(s => ({ t:s.t, v:s[k].ratio })), sw) };
@@ -554,12 +704,12 @@ function analyzeEye(samples, k, T0 = DARK_MS) {
   }
   return { ...out, ok:true, base:b, noise, constr, nullDrop, lat, vmax };
 }
-const isGood = e => e.ok && e.validFrac >= 0.6 && e.q >= 0.35 && e.constr >= 8 && e.constr <= 60 && e.constr >= 3 * e.noise && e.constr - e.nullDrop >= 6;
+const isGood = e => e.ok && e.validFrac >= 0.6 && e.q >= QMIN() && e.constr >= 8 && e.constr <= 60 && e.constr >= 3 * e.noise && e.constr - e.nullDrop >= 6;
 const isMid = e => e.ok && e.validFrac >= 0.4 && e.constr >= 4;
 
 /* ================= Baz çizgisi / z-skoru ================= */
 function baseline(entries, e, key) {
-  const xs = entries.filter(x => (x.cam || 'front') === (e.cam || 'front') && x.ctx === 'sabah' && x.quality === 'good' && !(x.notes && x.notes.flag) && x.id !== e.id && x.ts < e.ts && x.ts >= e.ts - 28 * 864e5)
+  const xs = entries.filter(x => (x.cam || 'front') === (e.cam || 'front') && (x.md || 'edge') === (e.md || 'edge') &&x.ctx === 'sabah' && x.quality === 'good' && !(x.notes && x.notes.flag) && x.id !== e.id && x.ts < e.ts && x.ts >= e.ts - 28 * 864e5)
     .map(x => x.m[key]).filter(v => v != null && isFinite(v));
   if (xs.length < 5) return { n:xs.length };
   const mean = xs.reduce((a, v) => a + v, 0) / xs.length;
@@ -598,6 +748,35 @@ async function analyze(r) {
   }[quality];
   $('verdict').textContent = title; $('verdict').className = 'verdict ' + cls; $('verdictText').textContent = txt;
   $('bestEyeNote').textContent = `· kayıtta kullanılan: Göz ${eye}`;
+  // Neden bu sonuç? Hangi eşik tutmadı (her iki göz için)
+  const why = (e, nm) => {
+    const r = [];
+    if (!e.ok) r.push(`Göz ${nm}: yeterli geçerli kare yok (taban/ışık sonrası/kontrol penceresinde <4 kare). Geçerli kare ${f(e.validFrac * 100, 0)}%, kalite q ${f(e.q, 2)}, göz kırpma ${f(e.blinkFrac * 100, 0)}%.`);
+    else {
+      if (e.validFrac < 0.6) r.push(`Göz ${nm}: geçerli kare ${f(e.validFrac * 100, 0)}% (<60%). Gözbebeği çoğu karede ayrılamadı.`);
+      if (e.q < QMIN()) r.push(`Göz ${nm}: gözbebeği kalitesi q ${f(e.q, 1)} (<${QMIN()}). Gözbebeği çevreden yeterince ayrışmıyor (koyu iris/ışık/odak?).`);
+      if (e.constr < 8) r.push(`Göz ${nm}: kasılma ${f(e.constr, 1)}% (<8%). Işıkla belirgin küçülme görünmedi.`);
+      if (e.constr > 60) r.push(`Göz ${nm}: kasılma ${f(e.constr, 1)}% (>60%). Gerçekçi değil, tahmin hatası olabilir.`);
+      if (e.constr < 3 * e.noise) r.push(`Göz ${nm}: gürültü ${f(e.noise, 1)}%, kasılma bunun 3 katından az.`);
+      if (e.constr - e.nullDrop < 6) r.push(`Göz ${nm}: ışıksız kontrol penceresindeki düşüş ${f(e.nullDrop, 1)}%, kasılmadan yeterince küçük değil (fark ${f(e.constr - e.nullDrop, 1)} < 6 puan).`);
+    }
+    const WN = { refl:'ekran yansıması çok büyük', nopup:'gözbebeği çevreden ayrılamadı', off:'koyu bölge merkezde değil (kirpik/gölge)', size:'göz çok küçük/kenarda' };
+    const bad = Object.entries(e.whyN || {}).sort((a, b) => b[1] - a[1]).map(([w, n]) => `${WN[w] || w}: ${n}`).join(', ');
+    if (e.total) r.push(`Göz ${nm} tanı: loş fazda geçerli ${f(e.darkValid * 100, 0)}%, ışık fazında ${f(e.flashValid * 100, 0)}%, gözün hiç bulunamadığı kare ${f(e.noEye * 100, 0)}%.${bad ? ' Geçersiz nedenleri → ' + bad + '.' : ''}`);
+    if (e.total && e.darkValid >= 0.5 && e.flashValid < 0.5 * e.darkValid) r.push(`Göz ${nm}: ışık fazında geçerli kare belirgin düşüyor. Ekran yansıması gözbebeğine düşüyor olabilir: telefonu birkaç derece eğ ya da Geçmiş > Ayarlar'dan beyaz ışık alanını "alt yarı" yap.`);
+    return r;
+  };
+  const reasons = [...(quality === 'good' ? [] : why(A, 'A')), ...(quality === 'good' ? [] : why(B, 'B'))];
+  $('why').innerHTML = reasons.map(x => `<li>${x}</li>`).join('');
+  $('summary').value = [
+    `Papil teşhis · ${new Date().toISOString().slice(0, 16)} · kamera=${CAM} yöntem=${MD} ışık=${ST} kanal=${CH} loş=${DIM} çözünürlük=${RES[0]}p kare/sn=${fps.toFixed(0)} (kamera ${camFps ? Math.round(camFps) : '?'})`,
+    `Sonuç: ${quality} · kayıtta kullanılan göz: ${eye}`,
+    ...['A','B'].map(k => { const e = k === 'A' ? A : B;
+      return `Göz ${k}: ok=${e.ok} geçerli=${f(e.validFrac*100,0)}% q=${f(e.q,2)} kırpma=${f(e.blinkFrac*100,0)}% baz=${f(e.base,2)} gürültü=${f(e.noise,1)}% kasılma=${f(e.constr,1)}% kontrol=${f(e.nullDrop,1)}% gecikme=${f(e.lat,0)}ms hız=${f(e.vmax,0)}%/sn`; }),
+    ...['A','B'].map(k => { const e = k === 'A' ? A : B; return `Tanı ${k}: loş geçerli=${f(e.darkValid*100,0)}% ışık geçerli=${f(e.flashValid*100,0)}% göz yok=${f(e.noEye*100,0)}% neden=${JSON.stringify(e.whyN || {})}`; }),
+    ...reasons
+  ].join('\n');
+  $('btnCopySum').onclick = async () => { $('summary').select(); try { await navigator.clipboard.writeText($('summary').value); toast('Kopyalandı'); } catch (e) { toast('Metni elle kopyala'); } };
 
   const row = (n, fa, fb) => `<tr><td>${n}</td><td>${fa}</td><td>${fb}</td></tr>`;
   $('metrics').innerHTML = '<tr><th></th><th class="a">Göz A</th><th class="b">Göz B</th></tr>' +
@@ -628,7 +807,7 @@ async function analyze(r) {
 
   let series = [], lastT = -1e9;
   if (E.ok) for (const p of E.series) if (p.t - lastT >= 100) { series.push([Math.round(p.t), +p.v.toFixed(3)]); lastT = p.t; }
-  cur = { id:Date.now(), ts:Date.now(), quality, eye, ch:CH, cam:CAM,
+  cur = { id:Date.now(), ts:Date.now(), quality, eye, ch:CH, cam:CAM, dim:DIM, md:MD,
     m:{ base:E.base, constr:E.constr, nullDrop:E.nullDrop, lat:E.lat, vmax:E.vmax, noise:E.noise, q:E.q, validFrac:E.validFrac, fps },
     series, crop:{ dark:r.crops[eye].dark ? r.crops[eye].dark.toDataURL('image/jpeg', 0.7) : null,
                    flash:r.crops[eye].flash ? r.crops[eye].flash.toDataURL('image/jpeg', 0.7) : null } };
@@ -760,6 +939,12 @@ $('btnExport').onclick = async () => {
   try { await navigator.clipboard.writeText(json); toast('Panoya kopyalandı'); } catch (e) { toast('Metni elle kopyala'); }
 };
 $('btnWipe').onclick = async () => { if (confirm('Tüm ölçümler kalıcı olarak silinsin mi? Önce yedek aldığından emin ol.') && confirm('Emin misin? Bu geri alınamaz.')) { await dbClear(); renderHist(); checkBackup(); toast('Silindi'); } };
+$('mdSel').value = MD;
+$('mdSel').onchange = () => { MD = $('mdSel').value; localStorage.setItem('papil.md3', MD); toast('Yöntem: ' + (MD === 'color' ? 'renk tabanlı' : MD === 'center' ? 'merkez parlaklığı' : 'kenar bulma')); };
+$('stSel').value = ST;
+$('stSel').onchange = () => { ST = $('stSel').value; localStorage.setItem('papil.st', ST); toast('Işık alanı: ' + (ST === 'low' ? 'alt yarı' : 'tüm ekran')); };
+$('dimSel').value = DIM;
+$('dimSel').onchange = () => { DIM = $('dimSel').value; localStorage.setItem('papil.dim', DIM); toast('Loş faz rengi: ' + DIM); };
 $('resSel').value = RES[0] === 1280 ? '720' : '1080';
 $('resSel').onchange = () => { localStorage.setItem('papil.res', $('resSel').value); RES = $('resSel').value === '720' ? [1280, 720] : [1920, 1080]; toast('Çözünürlük bir sonraki ölçümde uygulanır'); };
 
