@@ -74,7 +74,7 @@
 </head>
 <body>
 <main>
-  <h1>Papil <span class="small" style="font-weight:400">sürüm 11</span></h1>
+  <h1>Papil <span class="small" style="font-weight:400">sürüm 12</span></h1>
   <div class="tabs"><button id="tabRun" class="on">Ölçüm</button><button id="tabIns">Yorum</button><button id="tabHist">Geçmiş</button><button id="tabInfo">Bilgi</button></div>
   <div class="card" id="bk" hidden style="border-color:var(--warn)">
     <div class="small" id="bkText"></div>
@@ -1009,7 +1009,7 @@ async function analyzeVideo(blob, onProg, fromMs = 0) {
     v.src = url;
     v.onerror = null;
     // iPhone Safari oynatma başlamadan veriyi yüklemeyebilir: önce oynat-duraklat, sonra yüklenmeyi (zaman aşımıyla) bekle
-    try { await v.play(); v.pause(); } catch (e) {}
+    try { await Promise.race([v.play(), new Promise(r => setTimeout(r, 3000))]); v.pause(); } catch (e) {}   // play() iPhone'da hiç sonuçlanmayabilir
     if (v.readyState < 2) await wait((ok, bad) => { v.onloadeddata = ok; v.onerror = () => bad(new Error('video açılamadı')); }, 8000, 'video yüklenemedi (8 sn)');
     if (!v.requestVideoFrameCallback) throw new Error('bu tarayıcı videoyu kare kare okuyamıyor');
     const fr = []; fr.skipped = 0;
@@ -1067,6 +1067,7 @@ async function analyzeVideo(blob, onProg, fromMs = 0) {
       v.requestVideoFrameCallback(cb);
       v.playbackRate = rate;
       v.play().catch(rej);
+      setTimeout(() => { if (v.onended) { VCANCEL = true; rej(new Error(`60 sn içinde bitmedi (${fr.length} kare işlendi)`)); } }, 60000);   // genel sınır
     });
     return fr;
   } finally { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); URL.revokeObjectURL(url); }
