@@ -74,7 +74,7 @@
 </head>
 <body>
 <main>
-  <h1>Papil</h1>
+  <h1>Papil <span class="small" style="font-weight:400">sürüm 11</span></h1>
   <div class="tabs"><button id="tabRun" class="on">Ölçüm</button><button id="tabIns">Yorum</button><button id="tabHist">Geçmiş</button><button id="tabInfo">Bilgi</button></div>
   <div class="card" id="bk" hidden style="border-color:var(--warn)">
     <div class="small" id="bkText"></div>
@@ -996,15 +996,21 @@ function frameLum(src) {
        gözbebeği kırpıntı içinde yine her karede ayrı bulunur), (2) analizde kullanılmayan baş kısım (geri sayım, ışıktan
        >5 sn önce) atlanır, (3) oynatma hızı ölçülen işlem süresine göre ayarlanır (yalnız düşmez, yükselebilir de). */
 const LM_EVERY = 3;
+let VCANCEL = false;                                                 // ekrana dokununca video analizi bırakılır
 async function analyzeVideo(blob, onProg, fromMs = 0) {
   const v = document.createElement('video');
-  v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
-  v.style.cssText = 'position:fixed;left:0;top:0;width:4px;height:4px;opacity:.01;pointer-events:none';
-  document.body.appendChild(v);
+  v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto';
+  // iPhone Safari görünmeyen videonun karelerini çizmeyebilir (kare bildirimi hiç gelmez): video ekranda küçük bir önizleme olarak durur
+  v.style.cssText = 'position:absolute;left:50%;top:12%;transform:translateX(-50%);width:44vw;max-height:30vh;border-radius:10px;background:#000;pointer-events:none';
+  ($('overlay') || document.body).appendChild(v);
   const url = URL.createObjectURL(blob);
+  const wait = (fn, ms, msg) => new Promise((res, rej) => { const to = setTimeout(() => rej(new Error(msg)), ms); fn(() => { clearTimeout(to); res(); }, e => { clearTimeout(to); rej(e); }); });
   try {
     v.src = url;
-    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('video açılamadı')); });
+    v.onerror = null;
+    // iPhone Safari oynatma başlamadan veriyi yüklemeyebilir: önce oynat-duraklat, sonra yüklenmeyi (zaman aşımıyla) bekle
+    try { await v.play(); v.pause(); } catch (e) {}
+    if (v.readyState < 2) await wait((ok, bad) => { v.onloadeddata = ok; v.onerror = () => bad(new Error('video açılamadı')); }, 8000, 'video yüklenemedi (8 sn)');
     if (!v.requestVideoFrameCallback) throw new Error('bu tarayıcı videoyu kare kare okuyamıyor');
     const fr = []; fr.skipped = 0;
     if (fromMs > 0 && isFinite(v.duration) && fromMs / 1000 < v.duration - 1) {
@@ -1016,6 +1022,7 @@ async function analyzeVideo(blob, onProg, fromMs = 0) {
       const done = () => { v.onended = null; res(); };
       const cb = (now, md) => {
         try {
+          if (VCANCEL) { rej(new Error('iptal edildi')); return; }
           const t1 = performance.now(), mt = md.mediaTime * 1000;
           if (lastPF != null && md.presentedFrames - lastPF > 1) { fr.skipped += md.presentedFrames - lastPF - 1; margin = Math.min(4, margin * 1.2); rate *= 0.8; }
           lastPF = md.presentedFrames;
@@ -1045,13 +1052,18 @@ async function analyzeVideo(blob, onProg, fromMs = 0) {
             rate = Math.min(rate * 1.15, want);                         // yavaş yükselir, hemen düşer
             if (Math.abs(v.playbackRate - rate) / rate > 0.1) v.playbackRate = rate;
           }
-          if (onProg && isFinite(v.duration) && v.duration > 0) onProg(Math.min(1, (v.currentTime - fromMs / 1000) / Math.max(0.1, v.duration - fromMs / 1000)));
+          if (onProg) onProg(isFinite(v.duration) && v.duration > 0 ? Math.min(1, (v.currentTime - fromMs / 1000) / Math.max(0.1, v.duration - fromMs / 1000)) : null, fr.length, v.playbackRate);
         } catch (e) { rej(e); return; }
         if (!v.ended) v.requestVideoFrameCallback(cb);
       };
       v.onended = done;
-      let seen = -1;                                                       // bekçi: oynatma takılırsa (ör. tarayıcı durdurursa) 8 sn sonra bırak
-      const wd = setInterval(() => { if (v.ended || v.onended == null) { clearInterval(wd); return; } if (lastMt === seen) { clearInterval(wd); fr.length > 50 ? done() : rej(new Error('video oynatılamadı')); } seen = lastMt; }, 8000);
+      let seen = -1;                                                       // bekçi: 6 sn hiç yeni kare yoksa bırak (iptal de burada yakalanır)
+      const wd = setInterval(() => {
+        if (v.ended || v.onended == null) { clearInterval(wd); return; }
+        if (VCANCEL) { clearInterval(wd); rej(new Error('iptal edildi')); return; }
+        if (lastMt === seen) { clearInterval(wd); fr.length > 50 ? done() : rej(new Error(fr.length ? 'video oynatma takıldı' : 'video oynatılamadı: hiç kare gelmedi')); }
+        seen = lastMt;
+      }, 6000);
       v.requestVideoFrameCallback(cb);
       v.playbackRate = rate;
       v.play().catch(rej);
@@ -1086,7 +1098,10 @@ async function videoRun(blob, done) {
     const hint = done && done.recT != null && done.lightT != null ? done.t0 + done.lightT - done.recT : null;
     const tA = performance.now();
     // analiz ışıktan en çok 4.5 sn öncesini kullanır: geri sayım ve öncesi atlanır (0.5 sn pay + zamanlama belirsizliği)
-    const fr = await analyzeVideo(blob, p => { $('ovhint').textContent = `Video kare kare analiz ediliyor… ${Math.round(p * 100)}%`; }, hint != null ? Math.max(0, hint - 5500) : 0);
+    VCANCEL = false;
+    ov.onclick = () => { VCANCEL = true; $('ovhint').textContent = 'İptal ediliyor…'; };
+    $('ovtext').textContent = '';
+    const fr = await analyzeVideo(blob, (p, n, r) => { $('ovhint').textContent = `Video kare kare analiz ediliyor… ${p != null ? Math.round(p * 100) + '% · ' : ''}${n} kare · hız ${r.toFixed(2)}× · dokun: iptal (canlı sonuç)`; }, hint != null ? Math.max(0, hint - 5500) : 0);
     const pm = done ? done.pm || 'long' : PM, gap = SHORT_MS + RECOV_MS;   // kısa ışık başlangıcından uzun ışığa
     let on = findOnset(fr, hint);
     if (pm === 'dual' && hint == null && on.t != null) {               // yüklenen video: en büyük sıçrama uzun ışık olabilir, 6 sn öncesine bak
@@ -1107,7 +1122,7 @@ async function videoRun(blob, done) {
     const res = computeRun({ samples, lightT:DARK_MS, offT:OFF, light2T:L2, pm, crops:done ? done.crops : { A:{}, B:{} } });
     res.video = { frames:fr.length, skipped:fr.skipped, sec:(performance.now() - tA) / 1000, fromLum, step:on.step, hintDiff:fromLum && hint != null ? on.t - hint : null };
     return res;
-  } finally { BUSY = false; ov.style.display = keep; }
+  } finally { BUSY = false; ov.style.display = keep; ov.onclick = null; }
 }
 async function finishRun() {
   const done = rec; rec = null;

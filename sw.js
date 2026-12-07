@@ -1,6 +1,6 @@
 /* Papil service worker: sayfa ağ öncelikli (güncellemeler hemen gelir, internet yoksa önbellek),
    MediaPipe kütüphanesi/wasm ve yüz modeli önbellek öncelikli (bir kez inince internetsiz çalışır). */
-const V = 'papil-v10', CDN = 'papil-cdn-v1';
+const V = 'papil-v11', CDN = 'papil-cdn-v1';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
