@@ -991,8 +991,12 @@ function recStop() {
 function frameLum(src) {
   try { lctx.drawImage(src, 0, 0, 16, 16); const d = lctx.getImageData(0, 0, 16, 16).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += (d[i] + d[i+1] + d[i+2]) / 3; return s / 256; } catch (e) { return NaN; }
 }
-/* Videoyu yavaş oynat, her yeni karede yüz + gözbebeği. Kare atlanırsa oynatma hızı düşürülür. */
-async function analyzeVideo(blob, onProg) {
+/* Videoyu oynat, her yeni karede gözbebeği. Hızlandırmalar:
+   (1) yüz modeli (en pahalı adım) her LM_EVERY karede bir çalışır, aradaki karelerde son iris konumu kullanılır (baş sabit;
+       gözbebeği kırpıntı içinde yine her karede ayrı bulunur), (2) analizde kullanılmayan baş kısım (geri sayım, ışıktan
+       >5 sn önce) atlanır, (3) oynatma hızı ölçülen işlem süresine göre ayarlanır (yalnız düşmez, yükselebilir de). */
+const LM_EVERY = 3;
+async function analyzeVideo(blob, onProg, fromMs = 0) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
   v.style.cssText = 'position:fixed;left:0;top:0;width:4px;height:4px;opacity:.01;pointer-events:none';
@@ -1003,24 +1007,30 @@ async function analyzeVideo(blob, onProg) {
     await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('video açılamadı')); });
     if (!v.requestVideoFrameCallback) throw new Error('bu tarayıcı videoyu kare kare okuyamıyor');
     const fr = []; fr.skipped = 0;
-    let rate = 0.25, lastPF = null, lastMt = -1;
+    if (fromMs > 0 && isFinite(v.duration) && fromMs / 1000 < v.duration - 1) {
+      await new Promise(res => { v.onseeked = res; v.currentTime = fromMs / 1000; setTimeout(res, 3000); });
+    }
+    let rate = 0.5, margin = 1.3, lastPF = null, lastMt = -1, nF = 0, lm = null, fDur = 1000 / 60;
+    const pT = [];                                                     // son karelerin işlem süreleri (ms)
     await new Promise((res, rej) => {
       const done = () => { v.onended = null; res(); };
       const cb = (now, md) => {
         try {
-          const mt = md.mediaTime * 1000;
-          if (lastPF != null && md.presentedFrames - lastPF > 1) {                // kare atlandı: yavaşla
-            fr.skipped += md.presentedFrames - lastPF - 1;
-            rate = Math.max(0.06, rate * 0.7); v.playbackRate = rate;
-          }
+          const t1 = performance.now(), mt = md.mediaTime * 1000;
+          if (lastPF != null && md.presentedFrames - lastPF > 1) { fr.skipped += md.presentedFrames - lastPF - 1; margin = Math.min(4, margin * 1.2); rate *= 0.8; }
           lastPF = md.presentedFrames;
           if (mt > lastMt) {
+            if (lastMt >= 0 && mt - lastMt < 100) fDur = 0.9 * fDur + 0.1 * (mt - lastMt);
             lastMt = mt;
             const W = v.videoWidth, H = v.videoHeight;
-            lastTs = Math.max(lastTs + 1, performance.now());
-            let r = null; try { r = landmarker.detectForVideo(v, lastTs); } catch (e) {}
-            const lm = r && r.faceLandmarks && r.faceLandmarks[0];
-            const s = { mt, face:!!(lm && lm.length >= 478), lum:frameLum(v) };
+            if (nF % LM_EVERY === 0 || !lm) {
+              lastTs = Math.max(lastTs + 1, performance.now());
+              let r = null; try { r = landmarker.detectForVideo(v, lastTs); } catch (e) {}
+              const l = r && r.faceLandmarks && r.faceLandmarks[0];
+              lm = l && l.length >= 478 ? l : null;
+            }
+            nF++;
+            const s = { mt, face:!!lm, lum:frameLum(v) };
             for (const k of ['A','B']) {
               s[k] = null;
               if (!s.face) continue;
@@ -1028,8 +1038,14 @@ async function analyzeVideo(blob, onProg) {
               if (e) s[k] = { ratio:e.ratio, q:e.q, valid:e.valid, ap:g.ap, R:g.R, why:e.why || (e.valid ? 'ok' : 'nopup'), mf:e.mf };
             }
             fr.push(s);
+            // margin: kare atlanırsa kalıcı büyür (tarayıcının çözme/çizme süresi de ölçülmeyen bir yük)
+            // oynatma hızı: en yavaş son karenin (yüz modeli çalışan) işlem süresine göre; kare atlamayacak kadar yavaş, gereğinden yavaş değil
+            pT.push(performance.now() - t1); if (pT.length > 2 * LM_EVERY) pT.shift();
+            const want = Math.max(0.05, Math.min(1, fDur / (margin * Math.max(...pT))));
+            rate = Math.min(rate * 1.15, want);                         // yavaş yükselir, hemen düşer
+            if (Math.abs(v.playbackRate - rate) / rate > 0.1) v.playbackRate = rate;
           }
-          if (onProg && isFinite(v.duration) && v.duration > 0) onProg(Math.min(1, v.currentTime / v.duration));
+          if (onProg && isFinite(v.duration) && v.duration > 0) onProg(Math.min(1, (v.currentTime - fromMs / 1000) / Math.max(0.1, v.duration - fromMs / 1000)));
         } catch (e) { rej(e); return; }
         if (!v.ended) v.requestVideoFrameCallback(cb);
       };
@@ -1067,9 +1083,11 @@ async function videoRun(blob, done) {
   ov.style.display = 'flex'; ov.style.background = '#000'; ov.onclick = null;
   $('ovtext').textContent = '🎞'; $('ovhint').textContent = 'Video kare kare analiz ediliyor…';
   try {
-    const fr = await analyzeVideo(blob, p => { $('ovhint').textContent = `Video kare kare analiz ediliyor… ${Math.round(p * 100)}%`; });
-    const pm = done ? done.pm || 'long' : PM, gap = SHORT_MS + RECOV_MS;   // kısa ışık başlangıcından uzun ışığa
     const hint = done && done.recT != null && done.lightT != null ? done.t0 + done.lightT - done.recT : null;
+    const tA = performance.now();
+    // analiz ışıktan en çok 4.5 sn öncesini kullanır: geri sayım ve öncesi atlanır (0.5 sn pay + zamanlama belirsizliği)
+    const fr = await analyzeVideo(blob, p => { $('ovhint').textContent = `Video kare kare analiz ediliyor… ${Math.round(p * 100)}%`; }, hint != null ? Math.max(0, hint - 5500) : 0);
+    const pm = done ? done.pm || 'long' : PM, gap = SHORT_MS + RECOV_MS;   // kısa ışık başlangıcından uzun ışığa
     let on = findOnset(fr, hint);
     if (pm === 'dual' && hint == null && on.t != null) {               // yüklenen video: en büyük sıçrama uzun ışık olabilir, 6 sn öncesine bak
       const e = findOnset(fr, on.t - gap, 500);
@@ -1087,7 +1105,7 @@ async function videoRun(blob, done) {
     const samples = fr.map(f => ({ ...f, t:f.mt - T0v + DARK_MS })).filter(s => s.t >= 0 && s.t <= TOT).map(s => ({ ...s, phase:ph(s.t) }));
     if (samples.length < 50) throw new Error(`videoda yeterli kare yok (${samples.length})`);
     const res = computeRun({ samples, lightT:DARK_MS, offT:OFF, light2T:L2, pm, crops:done ? done.crops : { A:{}, B:{} } });
-    res.video = { frames:fr.length, skipped:fr.skipped, fromLum, step:on.step, hintDiff:fromLum && hint != null ? on.t - hint : null };
+    res.video = { frames:fr.length, skipped:fr.skipped, sec:(performance.now() - tA) / 1000, fromLum, step:on.step, hintDiff:fromLum && hint != null ? on.t - hint : null };
     return res;
   } finally { BUSY = false; ov.style.display = keep; }
 }
@@ -1296,7 +1314,7 @@ function summaryText(res, extra = []) {
   return [
     `Papil teşhis · ${new Date().toISOString().slice(0, 16)} · kamera=${CAM} yöntem=${MD} ışık=${ST} kanal=${CH}${CH === 'auto' && FW ? ` (R,G,B ağırlık ${FW.join('/')})` : ''} loş=${DIM} çözünürlük=${RES[0]}p kare/sn=${fps.toFixed(0)} (kamera ${camFps ? Math.round(camFps) : '?'})`,
     `Sonuç: ${quality} · kayıtta kullanılan göz: ${eye}`,
-    ...(res.video ? [`Kaynak: VİDEO kare kare · işlenen kare ${res.video.frames}, atlanan ${res.video.skipped} · ışık anı ${res.video.fromLum ? `parlaklık sıçramasından (basamak ${f(res.video.step, 1)}${res.video.hintDiff != null ? `, canlı zamanlamadan farkı ${f(res.video.hintDiff, 0)} ms` : ''})` : "canlı zamanlamadan (videoda sıçrama bulunamadı)"}`] : [`Kaynak: canlı analiz`]),
+    ...(res.video ? [`Kaynak: VİDEO kare kare · işlenen kare ${res.video.frames}, atlanan ${res.video.skipped}, analiz süresi ${f(res.video.sec, 0)} sn · ışık anı ${res.video.fromLum ? `parlaklık sıçramasından (basamak ${f(res.video.step, 1)}${res.video.hintDiff != null ? `, canlı zamanlamadan farkı ${f(res.video.hintDiff, 0)} ms` : ''})` : "canlı zamanlamadan (videoda sıçrama bulunamadı)"}`] : [`Kaynak: canlı analiz`]),
     ...(res.live ? [`Canlı analiz (karşılaştırma): sonuç ${res.live.quality} · ${f(res.live.fps, 0)} kare/sn · kasılma A ${f(res.live.A.constr, 1)}% B ${f(res.live.B.constr, 1)}% · hız A ${f(res.live.A.vmax, 0)} B ${f(res.live.B.vmax, 0)} %/sn · gecikme A ${f(res.live.A.lat, 0)} B ${f(res.live.B.lat, 0)} ms · geçerli A ${f(res.live.A.validFrac * 100, 0)}% B ${f(res.live.B.validFrac * 100, 0)}%`] : []),
     ...extra,
     ...['A','B'].map(k => { const e = k === 'A' ? A : B;
