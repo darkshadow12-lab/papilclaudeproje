@@ -88,7 +88,7 @@
       <ol>
         <li>Oda normal aydınlık (tavan ışığı açık), her gün aynı ışık. Karanlıkta koyu iris gözbebeğinden ayrılmıyor ve ölçüm bozuluyor. Ölçümden önce 1 dk bu ışıkta bekle. Ekran parlaklığı en yüksekte, otomatik parlaklık kapalı.</li>
         <li>Telefon yüzüne ~25 cm, ön kameraya bak. Her gün aynı saat, aynı mesafe, kafeinden önce.</li>
-        <li>Ölçüm 13 sn: 3 sn hazırlık, 6 sn oda ışığında, 4 sn güçlü ışık. Gözünü kırpma.</li>
+        <li>Ölçüm (varsayılan düzen) 18 sn: 3 sn hazırlık, 6 sn oda ışığı, 1 sn kısa ışık, 5 sn toparlanma, 3 sn uzun ışık. Gözünü kırpma.</li>
         <li>Kamera açılınca altta kontrol listesi çıkar (gözbebeği, yansıma, baş sabitliği, mesafe). Hepsi ✓ olunca başlat.</li>
       </ol>
       <label>Kamera</label>
@@ -189,7 +189,9 @@
       <label>Beyaz ışık alanı (ekran yansıması gözbebeğine düşüyorsa "alt yarı" dene)</label>
       <select id="stSel"><option value="full">Tüm ekran</option><option value="low">Yalnız alt yarı</option></select>
       <label>Loş faz ekran parlaklığı (karanlık fazda göz görünmüyorsa artır)</label>
-      <select id="dimSel"><option value="#303030">Koyu (gözbebeği en geniş, kamera zorlanır)</option><option value="#606060">Orta (varsayılan)</option><option value="#808080">Aydınlık</option><option value="#a0a0a0">Çok aydınlık</option></select>
+      <select id="dimSel"><option value="#303030">Koyu (gözbebeği en geniş, kamera zorlanır)</option><option value="#606060">Orta (varsayılan)</option><option value="#808080">Aydınlık</option><option value="#a0a0a0">Çok aydınlık</option><option value="#a00000">Kırmızı (deneme: koyu iris kırmızı ışıkta daha parlak)</option><option value="#ff2000">Parlak kırmızı (deneme)</option></select>
+      <label>Ölçüm düzeni</label>
+      <select id="pmSel"><option value="dual">Kısa ışık + toparlanma + uzun ışık (15 sn, T75 ve genişleme hızı da ölçülür)</option><option value="long">Tek uzun ışık (eski, 10 sn)</option></select>
       <label>Video kaydı (ölçüm videoya kaydedilir, bitince her kare analiz edilir)</label>
       <select id="vidSel"><option value="on">Açık (önerilen: kare atlanmaz, video indirilebilir)</option><option value="off">Kapalı (yalnız canlı analiz)</option></select>
       <button class="ghost" id="btnVidIn" style="padding:10px">Kayıtlı ölçüm videosunu analiz et</button>
@@ -315,6 +317,15 @@ const _md = localStorage.getItem('papil.md4');                                //
 let MD = (_md === 'edge' || _md === 'center' || _md === 'color' || _md === 'colorE') ? _md : 'colorE';    // ölçüm yöntemi
 const isColor = () => MD === 'color' || MD === 'colorE';
 const PROTO = 2;   // ölçüm protokolü sürümü: 2 = oda ışığında baz + kenar yöntemi. Baz çizgisi yalnız aynı sürümden hesaplanır.
+/* Ölçüm düzeni. 'dual' (protokol 3): 6 sn oda ışığı → 1 sn KISA ışık → 5 sn karanlıkta toparlanma → 3 sn UZUN ışık.
+   Kısa ışık kasılmayı VE geri genişlemeyi (T75, genişleme hızı: sempatik taraf) gösterir; uzun ışık sürekli kasılmayı.
+   'long' (protokol 2): eski düzen, 6 sn oda ışığı → 4 sn ışık. */
+let PM = localStorage.getItem('papil.pm') === 'long' ? 'long' : 'dual';
+const SHORT_MS = 1000, RECOV_MS = 5000, LONG2_MS = 3000;
+const protoOf = pm => pm === 'dual' ? 3 : PROTO;
+const totalOf = pm => pm === 'dual' ? DARK_MS + SHORT_MS + RECOV_MS + LONG2_MS : DARK_MS + FLASH_MS;
+const IRIS_MM = 11.7;
+const mmOf = (pctPerS, base) => pctPerS == null || base == null || !isFinite(pctPerS) || !isFinite(base) ? null : pctPerS * base * IRIS_MM / 100;   // %/sn (baz oranına göre) → mm/sn; (100, baz) → çap mm   // insan irisinin görünür çapı ~11.7 mm (kişiler arası ±0.5): oranı yaklaşık mm'ye çevirmek için
 let ST = localStorage.getItem('papil.st') === 'low' ? 'low' : 'full';       // beyaz alan şekli
 const QMIN = () => MD === 'center' ? 0.4 : isColor() ? 1.2 : 1.5;
 let DIM = localStorage.getItem('papil.dim') || '#606060';                  // loş faz ekran rengi: kamera gözü görebilmeli
@@ -850,7 +861,8 @@ function startRun() {
   const rear = CAM === 'rear', cdMs = rear ? 6000 : CD_MS;
   const ov = $('overlay'); ov.style.display = 'flex'; ov.onclick = null;
   const setBg = (bg, txt='', hint='') => { ov.style.background = bg; $('ovtext').textContent = txt; $('ovhint').textContent = hint; };
-  rec = { samples:[], phase:'cd', t0:0, lightT:null, crops:{ A:{}, B:{} }, recT:null };
+  rec = { samples:[], phase:'cd', t0:0, lightT:null, crops:{ A:{}, B:{} }, recT:null, pm:PM };
+  const R0 = rec;
   recStart(rec);
   const tag = SERIES ? ` · seri ${SERIES.runs.length + 1}/${SERIES.n}` : '';
   setBg(DIM, String(cdMs / 1000), (rear ? 'Arka kameraya bak (ayna), gözünü kırpma' : 'Kameraya bak, gözünü kırpma') + tag);
@@ -864,13 +876,26 @@ function startRun() {
     rec.phase = 'dark'; rec.t0 = performance.now();
     setBg(DIM, '', rear ? '' : 'Kameraya bak' + tag);
     if (rear) beep(990, 250);
+    const lightOn = () => { if (!rear) { if (ST === 'low') { ov.style.background = `linear-gradient(to bottom, ${DIM} 0%, ${DIM} 45%, #fff 45%, #fff 100%)`; } else setBg('#ffffff'); } };
     setTimeout(async () => {
       if (rear) { await setTorch(true); beep(1320, 250); }  // torch gerçekten yandıktan sonra ışık başlangıcı
-      rec.lightT = performance.now() - rec.t0;
-      rec.phase = 'flash';
-      if (!rear) { if (ST === 'low') { ov.style.background = `linear-gradient(to bottom, ${DIM} 0%, ${DIM} 45%, #fff 45%, #fff 100%)`; } else setBg('#ffffff'); }
+      R0.lightT = performance.now() - R0.t0;
+      R0.phase = 'flash';
+      lightOn();
+      if (R0.pm !== 'dual') return;
+      setTimeout(async () => {                             // kısa ışık söner: karanlıkta toparlanma
+        if (rec !== R0) return;
+        if (rear) await setTorch(false); else setBg(DIM, '', 'Kameraya bak');
+        R0.offT = performance.now() - R0.t0; R0.phase = 'rec';
+        setTimeout(async () => {                           // uzun (asıl) ışık
+          if (rec !== R0) return;
+          if (rear) { await setTorch(true); beep(1320, 120); }
+          R0.light2T = performance.now() - R0.t0; R0.phase = 'flash';
+          lightOn();
+        }, RECOV_MS);
+      }, SHORT_MS);
     }, DARK_MS);
-    setTimeout(() => finishRun(), DARK_MS + FLASH_MS);
+    setTimeout(() => finishRun(), totalOf(R0.pm));
   }, cdMs);
 }
 /* Seri ölçümde iki ölçüm arası dinlenme: loş ekran, geri sayım, dokununca atla. */
@@ -903,7 +928,7 @@ function recordSample(now, out) {
   }
   rec.samples.push(s);
   if (rec.phase === 'dark' && t >= DARK_MS - 800) cap('dark', out);
-  if (rec.phase === 'flash' && t >= DARK_MS + 1200) cap('flash', out);
+  if (rec.phase === 'flash' && t >= DARK_MS + (rec.pm === 'dual' ? 700 : 1200)) cap('flash', out);
 }
 function cap(which, out) {
   for (const k of ['A','B']) {
@@ -1019,12 +1044,12 @@ async function analyzeVideo(blob, onProg) {
   } finally { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); URL.revokeObjectURL(url); }
 }
 /* Işığın yandığı an: kare parlaklığının en büyük basamak artışı (önceki/sonraki 200 ms medyanı). hint: canlı zamanlamadan tahmin. */
-function findOnset(fr, hint) {
+function findOnset(fr, hint, span = 1500) {
   const L = fr.filter(f => isFinite(f.lum));
   let best = 0, bt = null;
   for (let i = 0; i < L.length; i++) {
     const t = L[i].mt;
-    if (hint != null && Math.abs(t - hint) > 1500) continue;
+    if (hint != null && Math.abs(t - hint) > span) continue;
     const pre = [], post = [];
     for (let j = Math.max(0, i - 40); j < Math.min(L.length, i + 40); j++) {
       const u = L[j].mt;
@@ -1043,15 +1068,25 @@ async function videoRun(blob, done) {
   $('ovtext').textContent = '🎞'; $('ovhint').textContent = 'Video kare kare analiz ediliyor…';
   try {
     const fr = await analyzeVideo(blob, p => { $('ovhint').textContent = `Video kare kare analiz ediliyor… ${Math.round(p * 100)}%`; });
+    const pm = done ? done.pm || 'long' : PM, gap = SHORT_MS + RECOV_MS;   // kısa ışık başlangıcından uzun ışığa
     const hint = done && done.recT != null && done.lightT != null ? done.t0 + done.lightT - done.recT : null;
-    const on = findOnset(fr, hint);
+    let on = findOnset(fr, hint);
+    if (pm === 'dual' && hint == null && on.t != null) {               // yüklenen video: en büyük sıçrama uzun ışık olabilir, 6 sn öncesine bak
+      const e = findOnset(fr, on.t - gap, 500);
+      if (e.t != null && e.step >= 0.4 * on.step) on = e;
+    }
     const fromLum = on.t != null && on.step >= 3;
     const T0v = fromLum ? on.t : hint;
     if (T0v == null) throw new Error('ışığın yandığı an videoda bulunamadı');
-    const samples = fr.map(f => ({ ...f, t:f.mt - T0v + DARK_MS })).filter(s => s.t >= 0 && s.t <= DARK_MS + FLASH_MS)
-      .map(s => ({ ...s, phase:s.t < DARK_MS ? 'dark' : 'flash' }));
+    // kısa ışığın sönmesi ve uzun ışık: canlı zamanlamadaki aralıklar (yoksa plan), uzun ışık videodan da aranır
+    const offD = done && done.offT != null ? done.offT - done.lightT : SHORT_MS;
+    let l2D = done && done.light2T != null ? done.light2T - done.lightT : gap;
+    if (pm === 'dual') { const e2 = findOnset(fr, T0v + l2D, 400); if (e2.t != null && e2.step >= 3) l2D = e2.t - T0v; }
+    const OFF = DARK_MS + offD, L2 = DARK_MS + l2D, TOT = totalOf(pm);
+    const ph = t => t < DARK_MS ? 'dark' : pm !== 'dual' || t < OFF ? 'flash' : t < L2 ? 'rec' : 'flash';
+    const samples = fr.map(f => ({ ...f, t:f.mt - T0v + DARK_MS })).filter(s => s.t >= 0 && s.t <= TOT).map(s => ({ ...s, phase:ph(s.t) }));
     if (samples.length < 50) throw new Error(`videoda yeterli kare yok (${samples.length})`);
-    const res = computeRun({ samples, lightT:DARK_MS, crops:done ? done.crops : { A:{}, B:{} } });
+    const res = computeRun({ samples, lightT:DARK_MS, offT:OFF, light2T:L2, pm, crops:done ? done.crops : { A:{}, B:{} } });
     res.video = { frames:fr.length, skipped:fr.skipped, fromLum, step:on.step, hintDiff:fromLum && hint != null ? on.t - hint : null };
     return res;
   } finally { BUSY = false; ov.style.display = keep; }
@@ -1088,7 +1123,7 @@ const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length 
 function smooth(pts, w = 5) {
   return pts.map((p, i) => ({ t:p.t, v:median(pts.slice(Math.max(0, i - (w >> 1)), i + (w >> 1) + 1).map(q => q.v)) }));
 }
-function analyzeEye(samples, k, T0 = DARK_MS) {
+function analyzeEye(samples, k, T0 = DARK_MS, P = null) {
   const all = samples.filter(s => s[k]);
   const apMed = median(all.map(s => s[k].ap).filter(isFinite));
   const spanS = samples.length > 1 ? (samples[samples.length - 1].t - samples[0].t) / 1000 : 1;
@@ -1138,7 +1173,29 @@ function analyzeEye(samples, k, T0 = DARK_MS) {
   const post2 = win(T0 + 300, T0 + 3000).map(p => p.v), late = win(T0 + 2500, T0 + 4000).map(p => p.v), early = win(T0 - 4500, T0 - 3000).map(p => p.v);
   const minP = post2.length ? pct(post2, 0.1) : NaN;
   const constrR = isFinite(minP) ? (b2 - minP) / b2 * 100 : null;
-  const rebound = late.length >= 3 && isFinite(minP) ? (median(late) - minP) / b * 100 : null;
+  let rebound = late.length >= 3 && isFinite(minP) ? (median(late) - minP) / b * 100 : null;
+  // Kısa + uzun ışık düzeni: kısa ışık sönünce gözbebeği geri büyür. T75 = en küçük andan bazın %75'ine dönüşe kadar geçen süre,
+  // genişleme hızı = en küçükten toparlanma sonuna ortalama eğim (% baz/sn), toparlanma = kasılmanın ne kadarı geri geldi.
+  // Uzun ışık: toparlanma sonundaki seviyeden yeniden kasılma; geri yükselme kontrolü uzun ışık açıkken yapılır.
+  let t75 = null, adv = null, recov = null, constrL = null;
+  if (P && P.pm === 'dual' && P.off && P.l2) {
+    rebound = null;                                                  // eski pencere toparlanmaya düşer; aşağıda uzun ışıkta yeniden hesaplanır
+    const seg = out.series.filter(p => p.t >= T0 + 250 && p.t <= P.off + 1500);
+    const pm = seg.reduce((m, p) => (!m || p.v < m.v) ? p : m, null);
+    const endW = win(P.l2 - 700, P.l2 - 50).map(p => p.v);
+    if (pm && b - pm.v > 0 && endW.length >= 3) {
+      const amp = b - pm.v, vEnd = median(endW), tgt = pm.v + 0.75 * amp;
+      recov = (vEnd - pm.v) / amp * 100;
+      const rs = out.series.filter(p => p.t > pm.t && p.t < P.l2);
+      for (let i = 0; i + 1 < rs.length && t75 == null; i++) if (rs[i].v >= tgt && rs[i + 1].v >= tgt) t75 = rs[i].t - pm.t;
+      const dt = (P.l2 - 375 - pm.t) / 1000;
+      if (dt > 0.3) adv = (vEnd - pm.v) / b * 100 / dt;
+      const pL = win(P.l2 + 150, P.l2 + LONG2_MS).map(p => p.v);
+      if (pL.length >= 4) constrL = (b - pct(pL, 0.1)) / b * 100;
+      const mid2 = win(P.l2 + 300, P.l2 + 1800).map(p => p.v), late2 = win(P.l2 + 2000, P.l2 + LONG2_MS).map(p => p.v);
+      rebound = mid2.length >= 3 && late2.length >= 3 ? (median(late2) - pct(mid2, 0.1)) / b * 100 : null;
+    }
+  }
   const drift = early.length >= 3 ? (median(early) - b) / b * 100 : null;
   let vmax = 0;                                                      // 200 ms aralıkla eğim; sıçrama penceresinden sonra
   const fast = after.filter(p => p.t <= T0 + 2200);
@@ -1146,7 +1203,7 @@ function analyzeEye(samples, k, T0 = DARK_MS) {
     const dt = (fast[j].t - fast[i].t) / 1000;
     if (dt >= 0.2) { vmax = Math.max(vmax, (fast[i].v - fast[j].v) / b * 100 / dt); break; }
   }
-  return { ...out, ok:true, base:b, noise, constr, nullDrop, lat, vmax, jump, constrR, rebound, drift };
+  return { ...out, ok:true, base:b, noise, constr, nullDrop, lat, vmax, jump, constrR, rebound, drift, t75, adv, recov, constrL };
 }
 const isGood = e => e.ok && e.validFrac >= 0.6 && e.q >= QMIN() && e.constr >= 8 && e.constr <= 60 && e.constr >= 3 * e.noise && e.constr - e.nullDrop >= 6
   && (e.jump == null || e.jump <= 10) && e.lat != null && (e.rebound == null || e.rebound <= 12) && (e.drift == null || Math.abs(e.drift) <= 8);
@@ -1175,13 +1232,14 @@ function readiness(entries, e) {
 
 /* ================= Sonuç ekranı ================= */
 const f = (v, d = 1, u = '') => (v == null || !isFinite(v)) ? '–' : v.toFixed(d) + u;
-const MKEYS = ['lum', 'base', 'constr', 'constrR', 'nullDrop', 'lat', 'vmax', 'jump', 'rebound', 'drift', 'noise', 'q', 'validFrac', 'irisR', 'ap'];
+const MKEYS = ['lum', 'base', 'constr', 'constrR', 'nullDrop', 'lat', 'vmax', 'jump', 'rebound', 'drift', 'noise', 'q', 'validFrac', 'irisR', 'ap', 't75', 'adv', 'recov', 'constrL'];
 const avgN = (...v) => { const a = v.filter(x => x != null && isFinite(x)); return a.length ? a.reduce((s, x) => s + x, 0) / a.length : null; };
 /* Tek ölçümün analizi (DOM'a dokunmaz). İki göz de güvenilirse ortalaması alınır;
    ışık refleksi iki gözde benzer olmalı (konsensüel refleks), çok farklıysa ölçüm şüpheli sayılır. */
 function computeRun(r) {
-  const T0 = r.lightT || DARK_MS;
-  const A = analyzeEye(r.samples, 'A', T0), B = analyzeEye(r.samples, 'B', T0);
+  const T0 = r.lightT || DARK_MS, pm = r.pm || 'long';
+  const P = pm === 'dual' ? { pm, off:r.offT || T0 + SHORT_MS, l2:r.light2T || T0 + SHORT_MS + RECOV_MS } : null;
+  const A = analyzeEye(r.samples, 'A', T0, P), B = analyzeEye(r.samples, 'B', T0, P);
   const dur = r.samples.length > 1 ? (r.samples[r.samples.length - 1].t - r.samples[0].t) / 1000 : 1;
   const fps = r.samples.length / Math.max(dur, 0.001);
   const gA = isGood(A), gB = isGood(B);
@@ -1229,7 +1287,8 @@ function computeRun(r) {
   if (quality !== 'good') reasons.push(...why(A, 'A'), ...why(B, 'B'));
   let series = [], lastT = -1e9;
   if (E.ok) for (const p of E.series) if (p.t - lastT >= 100) { series.push([Math.round(p.t), +p.v.toFixed(3)]); lastT = p.t; }
-  return { A, B, T0, fps, eye, E, quality, m, reasons, series, crops:r.crops };
+  const lights = P ? [[T0, P.off], [P.l2, totalOf(pm)]] : [[T0, totalOf(pm)]];
+  return { A, B, T0, fps, eye, E, quality, m, reasons, series, crops:r.crops, pm, lights, T:totalOf(pm) };
 }
 
 function summaryText(res, extra = []) {
@@ -1241,7 +1300,7 @@ function summaryText(res, extra = []) {
     ...(res.live ? [`Canlı analiz (karşılaştırma): sonuç ${res.live.quality} · ${f(res.live.fps, 0)} kare/sn · kasılma A ${f(res.live.A.constr, 1)}% B ${f(res.live.B.constr, 1)}% · hız A ${f(res.live.A.vmax, 0)} B ${f(res.live.B.vmax, 0)} %/sn · gecikme A ${f(res.live.A.lat, 0)} B ${f(res.live.B.lat, 0)} ms · geçerli A ${f(res.live.A.validFrac * 100, 0)}% B ${f(res.live.B.validFrac * 100, 0)}%`] : []),
     ...extra,
     ...['A','B'].map(k => { const e = k === 'A' ? A : B;
-      return `Göz ${k}: ok=${e.ok} geçerli=${f(e.validFrac*100,0)}% q=${f(e.q,2)} kırpma=${f(e.blinkFrac*100,0)}% baz=${f(e.base,2)} gürültü=${f(e.noise,1)}% kasılma=${f(e.constr,1)}% kontrol=${f(e.nullDrop,1)}% gecikme=${f(e.lat,0)}ms hız=${f(e.vmax,0)}%/sn sıçrama=${f(e.jump,1)}% refleks=${f(e.constrR,1)}% geriyükselme=${f(e.rebound,1)} bazkayma=${f(e.drift,1)}% iris=${f(e.irisR,0)}px`; }),
+      return `Göz ${k}: ok=${e.ok} geçerli=${f(e.validFrac*100,0)}% q=${f(e.q,2)} kırpma=${f(e.blinkFrac*100,0)}% baz=${f(e.base,2)} gürültü=${f(e.noise,1)}% kasılma=${f(e.constr,1)}% kontrol=${f(e.nullDrop,1)}% gecikme=${f(e.lat,0)}ms hız=${f(e.vmax,0)}%/sn sıçrama=${f(e.jump,1)}% refleks=${f(e.constrR,1)}% geriyükselme=${f(e.rebound,1)} bazkayma=${f(e.drift,1)}% iris=${f(e.irisR,0)}px${res.pm === 'dual' ? ` T75=${f(e.t75,0)}ms genişleme=${f(e.adv,0)}%/sn toparlanma=${f(e.recov,0)}% uzunışık=${f(e.constrL,1)}%` : ''}`; }),
     ...['A','B'].map(k => { const e = k === 'A' ? A : B; return `Tanı ${k}: loş geçerli=${f(e.darkValid*100,0)}% ışık geçerli=${f(e.flashValid*100,0)}% göz yok=${f(e.noEye*100,0)}% (yüz yok=${f(e.noFace*100,0)}%) parlaklık=${f(e.lum,0)} neden=${JSON.stringify(e.whyN || {})}`; }),
     ...res.reasons
   ].join('\n');
@@ -1280,13 +1339,20 @@ async function showResult(res, _r, over = null) {
     row('Kontrol (ışıksız) düşüş', f(A.nullDrop, 1, '%'), f(B.nullDrop, 1, '%')) +
     row('Gecikme', f(A.lat, 0, ' ms'), f(B.lat, 0, ' ms')) +
     row('Maks. kasılma hızı', f(A.vmax, 0, ' %/sn'), f(B.vmax, 0, ' %/sn')) +
+    row('Başlangıç çapı (tahmini)', f(mmOf(100, A.base), 1, ' mm'), f(mmOf(100, B.base), 1, ' mm')) +
+    row('Maks. kasılma hızı (tahmini)', f(mmOf(A.vmax, A.base), 1, ' mm/sn'), f(mmOf(B.vmax, B.base), 1, ' mm/sn')) +
+    (res.pm === 'dual' ? row('Toparlanma T75 (kısa ışık sonrası)', f(A.t75 == null ? null : A.t75 / 1000, 2, ' sn'), f(B.t75 == null ? null : B.t75 / 1000, 2, ' sn')) +
+      row('Ort. genişleme hızı', f(A.adv, 0, ' %/sn'), f(B.adv, 0, ' %/sn')) +
+      row('Ort. genişleme hızı (tahmini)', f(mmOf(A.adv, A.base), 2, ' mm/sn'), f(mmOf(B.adv, B.base), 2, ' mm/sn')) +
+      row('Toparlanma (5 sn içinde)', f(A.recov, 0, '%'), f(B.recov, 0, '%')) +
+      row('Uzun ışıkta kasılma', f(A.constrL, 1, '%'), f(B.constrL, 1, '%')) : '') +
     row('İris boyutu (mesafe)', f(A.irisR, 0, ' px'), f(B.irisR, 0, ' px')) +
     row('Örnekleme', f(fps, 0, ' kare/sn'), '');
 
   $('fpsWarn').textContent = fps < 25 ? `Örnekleme ${fps.toFixed(0)} kare/sn: çok düşük, hız ve gecikme güvenilmez. Geçmiş > Ayarlar'dan 720p dene.`
     : fps < 45 ? `Örnekleme ${fps.toFixed(0)} kare/sn: hız ve gecikme daha gürültülü olabilir.` : '';
   $('results').hidden = false;
-  drawChart(A, B, T0);
+  drawChart(A, B, T0, res.lights, res.T);
   const cr = $('crops'); cr.innerHTML = '';
   for (const k of ['A','B']) for (const w of ['dark','flash']) {
     const fig = document.createElement('figure'), c = res.crops[k][w];
@@ -1308,7 +1374,7 @@ async function showResult(res, _r, over = null) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(vb); a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
-  cur = { id:Date.now(), ts:Date.now(), quality, eye, ch:CH, cam:CAM, dim:DIM, md:MD, res:RES[0], pv:PROTO, src:res.video ? 'video' : 'live',
+  cur = { id:Date.now(), ts:Date.now(), quality, eye, ch:CH, cam:CAM, dim:DIM, md:MD, res:RES[0], pv:protoOf(res.pm), pm:res.pm || 'long', src:res.video ? 'video' : 'live',
     m:{ ...m }, series:res.series,
     crop:{ dark:res.crops[ce].dark ? res.crops[ce].dark.toDataURL('image/jpeg', 0.7) : null,
            flash:res.crops[ce].flash ? res.crops[ce].flash.toDataURL('image/jpeg', 0.7) : null } };
@@ -1350,20 +1416,21 @@ function showSeries(ser) {
   return showResult(rep.res, rep.r, { quality, m, reasons, ser:serInfo, summary:summ });
 }
 
-function drawChart(A, B, T0 = DARK_MS) {
+function drawChart(A, B, T0 = DARK_MS, lights = null, TT = null) {
   const cv = $('chart'), dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
   cv.width = w * dpr; cv.height = h * dpr;
   const x = cv.getContext('2d'); x.scale(dpr, dpr);
-  const T = DARK_MS + FLASH_MS, pad = { l:34, r:8, t:10, b:20 };
+  const T = TT || DARK_MS + FLASH_MS, pad = { l:34, r:8, t:10, b:20 };
   const vals = [...A.series, ...B.series].map(p => p.v);
   let lo = Math.min(...vals, 0.3), hi = Math.max(...vals, 0.5);
   if (!isFinite(lo)) { lo = 0.2; hi = 0.7; }
   lo = Math.max(0, lo - 0.03); hi = Math.min(1, hi + 0.03);
   const X = t => pad.l + t / T * (w - pad.l - pad.r), Y = v => pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b);
-  x.fillStyle = 'rgba(255,255,255,.10)'; x.fillRect(X(T0), pad.t, X(T) - X(T0), h - pad.t - pad.b);
+  x.fillStyle = 'rgba(255,255,255,.10)';
+  for (const [a, b] of (lights || [[T0, T]])) x.fillRect(X(a), pad.t, X(b) - X(a), h - pad.t - pad.b);
   x.strokeStyle = '#262d38'; x.fillStyle = '#8b97a6'; x.font = '11px sans-serif'; x.lineWidth = 1;
   for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4, yy = Y(v); x.beginPath(); x.moveTo(pad.l, yy); x.lineTo(w - pad.r, yy); x.stroke(); x.fillText(v.toFixed(2), 2, yy + 4); }
-  for (let s = 0; s <= 10; s += 2) x.fillText(s + 's', X(s * 1000) - 6, h - 5);
+  for (let s = 0; s <= T / 1000; s += 2) x.fillText(s + 's', X(s * 1000) - 6, h - 5);
   for (const [e, col] of [[A, '#4dd0e1'], [B, '#ffb74d']]) {
     if (!e.series.length) continue;
     x.strokeStyle = col; x.lineWidth = 2; x.beginPath();
@@ -1476,6 +1543,8 @@ $('mdSel').value = MD;
 $('mdSel').onchange = () => { MD = $('mdSel').value; localStorage.setItem('papil.md4', MD); toast('Yöntem: ' + ({ colorE:'renk + kenar', color:'renk tabanlı', center:'merkez parlaklığı', edge:'kenar bulma' }[MD])); };
 $('stSel').value = ST;
 $('stSel').onchange = () => { ST = $('stSel').value; localStorage.setItem('papil.st', ST); toast('Işık alanı: ' + (ST === 'low' ? 'alt yarı' : 'tüm ekran')); };
+$('pmSel').value = PM;
+$('pmSel').onchange = () => { PM = $('pmSel').value; localStorage.setItem('papil.pm', PM); toast('Ölçüm düzeni: ' + (PM === 'dual' ? 'kısa + uzun ışık' : 'tek uzun ışık')); };
 $('dimSel').value = DIM;
 $('dimSel').onchange = () => { DIM = $('dimSel').value; localStorage.setItem('papil.dim', DIM); toast('Loş faz rengi: ' + DIM); };
 $('resSel').value = RES[0] === 1280 ? '720' : '1080';
@@ -1523,9 +1592,9 @@ $('btnBackup').onclick = async () => {
 $('btnCsv').onclick = async () => {
   const all = await dbAll(); if (!all.length) { toast('Kayıt yok'); return; }
   const q = v => v == null ? '' : '"' + String(typeof v === 'number' ? +v.toFixed(4) : v).replace(/"/g, '""') + '"';
-  const head = ['tarih','baglam','kamera','goz','kalite','kasilma_pct','kontrol_dusus_pct','hiz_pct_sn','gecikme_ms','baz_oran','gurultu_pct','q','gecerli_kare','fps','sicrama_pct','refleks_pct','geri_yukselme','baz_kayma_pct','yontem','protokol','uyku_sa','kafein','yorgunluk','nabiz','hrv','antrenman','sure_dk','bozucu','not','id'];
+  const head = ['tarih','baglam','kamera','goz','kalite','kasilma_pct','kontrol_dusus_pct','hiz_pct_sn','gecikme_ms','baz_oran','gurultu_pct','q','gecerli_kare','fps','sicrama_pct','refleks_pct','geri_yukselme','baz_kayma_pct','t75_ms','genisleme_pct_sn','toparlanma_pct','uzun_isik_kasilma_pct','baz_cap_mm_tahmini','kaynak','yontem','protokol','uyku_sa','kafein','yorgunluk','nabiz','hrv','antrenman','sure_dk','bozucu','not','id'];
   const rows = all.map(e => { const n = e.notes || {}, m = e.m;
-    return [new Date(e.ts).toISOString(), e.ctx, e.cam || 'front', e.eye, e.quality, m.constr, m.nullDrop, m.vmax, m.lat, m.base, m.noise, m.q, m.validFrac, m.fps, m.jump, m.constrR, m.rebound, m.drift, e.md, e.pv || 1, n.sleep, n.caf, n.fatigue, n.rhr, n.hrv, n.sess, n.dur, n.flag, n.txt, e.id].map(q).join(','); });
+    return [new Date(e.ts).toISOString(), e.ctx, e.cam || 'front', e.eye, e.quality, m.constr, m.nullDrop, m.vmax, m.lat, m.base, m.noise, m.q, m.validFrac, m.fps, m.jump, m.constrR, m.rebound, m.drift, m.t75, m.adv, m.recov, m.constrL, mmOf(100, m.base), e.src || 'live', e.md, e.pv || 1, n.sleep, n.caf, n.fatigue, n.rhr, n.hrv, n.sess, n.dur, n.flag, n.txt, e.id].map(q).join(','); });
   download(`papil-olcumler-${dayKey(Date.now())}.csv`, '﻿' + head.join(',') + '\n' + rows.join('\n'), 'text/csv');
   toast('CSV indirildi');
 };
