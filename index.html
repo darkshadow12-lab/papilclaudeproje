@@ -133,6 +133,7 @@
         <h2>Teşhis özeti (Claude'a yapıştır)</h2>
         <textarea id="summary" readonly></textarea>
         <button class="ghost" id="btnCopySum" style="padding:10px">Kopyala</button>
+        <button class="ghost" id="btnVidOut" style="padding:10px" hidden>Ölçüm videosunu kaydet / paylaş</button>
       </div>
       <div class="card" id="noteCard">
         <h2>Notlar ve kayıt</h2>
@@ -189,6 +190,10 @@
       <select id="stSel"><option value="full">Tüm ekran</option><option value="low">Yalnız alt yarı</option></select>
       <label>Loş faz ekran parlaklığı (karanlık fazda göz görünmüyorsa artır)</label>
       <select id="dimSel"><option value="#303030">Koyu (gözbebeği en geniş, kamera zorlanır)</option><option value="#606060">Orta (varsayılan)</option><option value="#808080">Aydınlık</option><option value="#a0a0a0">Çok aydınlık</option></select>
+      <label>Video kaydı (ölçüm videoya kaydedilir, bitince her kare analiz edilir)</label>
+      <select id="vidSel"><option value="on">Açık (önerilen: kare atlanmaz, video indirilebilir)</option><option value="off">Kapalı (yalnız canlı analiz)</option></select>
+      <button class="ghost" id="btnVidIn" style="padding:10px">Kayıtlı ölçüm videosunu analiz et</button>
+      <input type="file" id="fileVid" accept="video/*" hidden>
       <label>Kamera çözünürlüğü (kare hızı düşükse 720p dene)</label>
       <select id="resSel"><option value="1080">1080p (varsayılan)</option><option value="720">720p</option></select>
       <label>Mesafe referansı</label>
@@ -369,15 +374,19 @@ const dbClear = () => store('readwrite', s => s.clear());
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 /* ================= Yükleme ================= */
+async function loadModel() {
+  if (landmarker) return;
+  setStatus('Model yükleniyor…');
+  const mod = await import(VISION + '/vision_bundle.mjs');
+  const fileset = await mod.FilesetResolver.forVisionTasks(VISION + '/wasm');
+  const opts = d => ({ baseOptions:{ modelAssetPath:MODEL, delegate:d }, runningMode:'VIDEO', numFaces:1 });
+  try { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
+  catch (e) { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
+}
 $('btnStart').onclick = async () => {
   $('btnStart').disabled = true;
   try {
-    setStatus('Model yükleniyor…');
-    const mod = await import(VISION + '/vision_bundle.mjs');
-    const fileset = await mod.FilesetResolver.forVisionTasks(VISION + '/wasm');
-    const opts = d => ({ baseOptions:{ modelAssetPath:MODEL, delegate:d }, runningMode:'VIDEO', numFaces:1 });
-    try { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
-    catch (e) { landmarker = await mod.FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
+    await loadModel();
     setStatus('Kamera açılıyor…');
     stream = await navigator.mediaDevices.getUserMedia({ audio:false,
       video:{ facingMode:CAM === 'rear' ? 'environment' : 'user', width:{ideal:RES[0]}, height:{ideal:RES[1]}, frameRate:{ideal:60, min:24} } });
@@ -413,6 +422,7 @@ const lcv = document.createElement('canvas'); lcv.width = lcv.height = 16;
 const lctx = lcv.getContext('2d', { willReadFrequently:true });
 function onFrame() {
   if (!running) return;
+  if (BUSY) { scheduleFrame(); return; }                   // kayıtlı video analiz ediliyor: canlı işlemeyi beklet
   if (video.readyState < 2 || !video.videoWidth) { scheduleFrame(); return; }
   const W = video.videoWidth, H = video.videoHeight, now = performance.now();
   lastTs = Math.max(lastTs + 1, now);
@@ -492,11 +502,11 @@ function fitPupil(gray, mask, size, half, R) {
   const valid = q >= 1.5 && best.con >= 6 && ratio >= 0.15 && ratio <= 0.8 && mf < 0.5;
   return { ratio, q, valid, r, ox:best.cx, oy:best.cy, mf };
 }
-function estimate(g, W, H) {
+function estimate(g, W, H, src = video) {
   const half = Math.ceil(g.R * 1.05), size = half * 2;
   if (size < 12 || g.cx - half < 0 || g.cy - half < 0 || g.cx + half > W || g.cy + half > H) return null;
   work.width = size; work.height = size;
-  wctx.drawImage(video, g.cx - half, g.cy - half, size, size, 0, 0, size, size);
+  wctx.drawImage(src, g.cx - half, g.cy - half, size, size, 0, 0, size, size);
   const data = wctx.getImageData(0, 0, size, size).data;
   if (isColor()) return colorProxy(data, size, half, g.R, false, MD === 'colorE');
   const N = size * size, gray = new Uint8Array(N), disc = [];
@@ -840,7 +850,8 @@ function startRun() {
   const rear = CAM === 'rear', cdMs = rear ? 6000 : CD_MS;
   const ov = $('overlay'); ov.style.display = 'flex'; ov.onclick = null;
   const setBg = (bg, txt='', hint='') => { ov.style.background = bg; $('ovtext').textContent = txt; $('ovhint').textContent = hint; };
-  rec = { samples:[], phase:'cd', t0:0, lightT:null, crops:{ A:{}, B:{} } };
+  rec = { samples:[], phase:'cd', t0:0, lightT:null, crops:{ A:{}, B:{} }, recT:null };
+  recStart(rec);
   const tag = SERIES ? ` · seri ${SERIES.runs.length + 1}/${SERIES.n}` : '';
   setBg(DIM, String(cdMs / 1000), (rear ? 'Arka kameraya bak (ayna), gözünü kırpma' : 'Kameraya bak, gözünü kırpma') + tag);
   let n = cdMs / 1000;
@@ -925,12 +936,139 @@ function cap(which, out) {
     rec.crops[k][which] = c;
   }
 }
-function finishRun() {
+/* ================= Video kaydı ve kare kare analiz =================
+   Canlı analiz telefonun yetişebildiği kadar kare işler (kamera 60 verirken ~40). Ölçüm aynı zamanda videoya kaydedilir;
+   bitince video yavaş oynatılıp HER kare aynı yöntemle analiz edilir. Işığın yandığı an videodaki parlaklık sıçramasından
+   bulunur (canlı zamanlama yalnız ipucu). Sonuç canlı analizle yan yana teşhis özetine yazılır. Video indirilebilir ve
+   sonradan Ayarlar > 'Kayıtlı ölçüm videosunu analiz et' ile yeniden analiz edilebilir. */
+let VID = localStorage.getItem('papil.vid') !== 'off', BUSY = false, mrec = null, mchunks = [];
+function recStart(r) {
+  mrec = null; mchunks = [];
+  if (!VID || !window.MediaRecorder || !stream) return;
+  try {
+    const mt = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+    const m = new MediaRecorder(stream, { ...(mt ? { mimeType:mt } : {}), videoBitsPerSecond:16e6 });
+    m.ondataavailable = e => { if (e.data && e.data.size) mchunks.push(e.data); };
+    m.onstart = () => { r.recT = performance.now(); };
+    r.recT = performance.now();
+    m.start(); mrec = m;
+  } catch (e) { console.warn('kayıt', e); mrec = null; }
+}
+function recStop() {
+  return new Promise(res => {
+    const m = mrec; mrec = null;
+    if (!m || m.state === 'inactive') { res(null); return; }
+    const to = setTimeout(() => res(null), 4000);
+    m.onstop = () => { clearTimeout(to); const b = new Blob(mchunks, { type:m.mimeType || 'video/mp4' }); mchunks = []; res(b.size ? b : null); };
+    try { m.stop(); } catch (e) { clearTimeout(to); res(null); }
+  });
+}
+function frameLum(src) {
+  try { lctx.drawImage(src, 0, 0, 16, 16); const d = lctx.getImageData(0, 0, 16, 16).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += (d[i] + d[i+1] + d[i+2]) / 3; return s / 256; } catch (e) { return NaN; }
+}
+/* Videoyu yavaş oynat, her yeni karede yüz + gözbebeği. Kare atlanırsa oynatma hızı düşürülür. */
+async function analyzeVideo(blob, onProg) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
+  v.style.cssText = 'position:fixed;left:0;top:0;width:4px;height:4px;opacity:.01;pointer-events:none';
+  document.body.appendChild(v);
+  const url = URL.createObjectURL(blob);
+  try {
+    v.src = url;
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('video açılamadı')); });
+    if (!v.requestVideoFrameCallback) throw new Error('bu tarayıcı videoyu kare kare okuyamıyor');
+    const fr = []; fr.skipped = 0;
+    let rate = 0.25, lastPF = null, lastMt = -1;
+    await new Promise((res, rej) => {
+      const done = () => { v.onended = null; res(); };
+      const cb = (now, md) => {
+        try {
+          const mt = md.mediaTime * 1000;
+          if (lastPF != null && md.presentedFrames - lastPF > 1) {                // kare atlandı: yavaşla
+            fr.skipped += md.presentedFrames - lastPF - 1;
+            rate = Math.max(0.06, rate * 0.7); v.playbackRate = rate;
+          }
+          lastPF = md.presentedFrames;
+          if (mt > lastMt) {
+            lastMt = mt;
+            const W = v.videoWidth, H = v.videoHeight;
+            lastTs = Math.max(lastTs + 1, performance.now());
+            let r = null; try { r = landmarker.detectForVideo(v, lastTs); } catch (e) {}
+            const lm = r && r.faceLandmarks && r.faceLandmarks[0];
+            const s = { mt, face:!!(lm && lm.length >= 478), lum:frameLum(v) };
+            for (const k of ['A','B']) {
+              s[k] = null;
+              if (!s.face) continue;
+              const g = geom(lm, k, W, H), e = estimate(g, W, H, v);
+              if (e) s[k] = { ratio:e.ratio, q:e.q, valid:e.valid, ap:g.ap, R:g.R, why:e.why || (e.valid ? 'ok' : 'nopup'), mf:e.mf };
+            }
+            fr.push(s);
+          }
+          if (onProg && isFinite(v.duration) && v.duration > 0) onProg(Math.min(1, v.currentTime / v.duration));
+        } catch (e) { rej(e); return; }
+        if (!v.ended) v.requestVideoFrameCallback(cb);
+      };
+      v.onended = done;
+      let seen = -1;                                                       // bekçi: oynatma takılırsa (ör. tarayıcı durdurursa) 8 sn sonra bırak
+      const wd = setInterval(() => { if (v.ended || v.onended == null) { clearInterval(wd); return; } if (lastMt === seen) { clearInterval(wd); fr.length > 50 ? done() : rej(new Error('video oynatılamadı')); } seen = lastMt; }, 8000);
+      v.requestVideoFrameCallback(cb);
+      v.playbackRate = rate;
+      v.play().catch(rej);
+    });
+    return fr;
+  } finally { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); URL.revokeObjectURL(url); }
+}
+/* Işığın yandığı an: kare parlaklığının en büyük basamak artışı (önceki/sonraki 200 ms medyanı). hint: canlı zamanlamadan tahmin. */
+function findOnset(fr, hint) {
+  const L = fr.filter(f => isFinite(f.lum));
+  let best = 0, bt = null;
+  for (let i = 0; i < L.length; i++) {
+    const t = L[i].mt;
+    if (hint != null && Math.abs(t - hint) > 1500) continue;
+    const pre = [], post = [];
+    for (let j = Math.max(0, i - 40); j < Math.min(L.length, i + 40); j++) {
+      const u = L[j].mt;
+      if (u < t && u >= t - 200) pre.push(L[j].lum); else if (u >= t && u < t + 200) post.push(L[j].lum);
+    }
+    if (pre.length < 2 || post.length < 2) continue;
+    const d = median(post) - median(pre);
+    if (d > best) { best = d; bt = t; }
+  }
+  return { t:bt, step:best };
+}
+async function videoRun(blob, done) {
+  BUSY = true;
+  const ov = $('overlay'), keep = ov.style.display;
+  ov.style.display = 'flex'; ov.style.background = '#000'; ov.onclick = null;
+  $('ovtext').textContent = '🎞'; $('ovhint').textContent = 'Video kare kare analiz ediliyor…';
+  try {
+    const fr = await analyzeVideo(blob, p => { $('ovhint').textContent = `Video kare kare analiz ediliyor… ${Math.round(p * 100)}%`; });
+    const hint = done && done.recT != null && done.lightT != null ? done.t0 + done.lightT - done.recT : null;
+    const on = findOnset(fr, hint);
+    const fromLum = on.t != null && on.step >= 3;
+    const T0v = fromLum ? on.t : hint;
+    if (T0v == null) throw new Error('ışığın yandığı an videoda bulunamadı');
+    const samples = fr.map(f => ({ ...f, t:f.mt - T0v + DARK_MS })).filter(s => s.t >= 0 && s.t <= DARK_MS + FLASH_MS)
+      .map(s => ({ ...s, phase:s.t < DARK_MS ? 'dark' : 'flash' }));
+    if (samples.length < 50) throw new Error(`videoda yeterli kare yok (${samples.length})`);
+    const res = computeRun({ samples, lightT:DARK_MS, crops:done ? done.crops : { A:{}, B:{} } });
+    res.video = { frames:fr.length, skipped:fr.skipped, fromLum, step:on.step, hintDiff:fromLum && hint != null ? on.t - hint : null };
+    return res;
+  } finally { BUSY = false; ov.style.display = keep; }
+}
+async function finishRun() {
   const done = rec; rec = null;
   if (CAM === 'rear') setTorch(false);
+  const blob = await recStop();
+  let res = null;
+  try { res = computeRun(done); } catch (e) { console.error(e); }
+  if (blob) {
+    try {
+      const rv = await videoRun(blob, done);
+      rv.live = res; rv.blob = blob; res = rv;
+    } catch (e) { console.warn(e); toast('Video analizi olmadı, canlı sonuç kullanıldı: ' + e.message); if (res) res.blob = blob; }
+  }
   if (SERIES) {
-    let res = null;
-    try { res = computeRun(done); } catch (e) { console.error(e); }
     if (res) SERIES.runs.push({ r:done, res });
     if (res && SERIES.runs.length < SERIES.n) { restThenNext(res); return; }
   }
@@ -940,7 +1078,7 @@ function finishRun() {
   video.srcObject = null; $('vwrap').style.display = 'none'; $('prep').hidden = true;
   const ser = SERIES; SERIES = null;
   let p;
-  try { p = ser && ser.runs.length ? showSeries(ser) : showResult(computeRun(done), done); } catch (e) { p = Promise.reject(e); }
+  try { p = ser && ser.runs.length ? showSeries(ser) : showResult(res || computeRun(done), done); } catch (e) { p = Promise.reject(e); }
   Promise.resolve(p).catch(e => { console.error(e); toast('Analiz hatası: ' + e.message); });
 }
 
@@ -1016,7 +1154,7 @@ const isMid = e => e.ok && e.validFrac >= 0.4 && e.constr >= 4;
 
 /* ================= Baz çizgisi / z-skoru ================= */
 function baseline(entries, e, key) {
-  const xs = entries.filter(x => (x.cam || 'front') === (e.cam || 'front') && (x.md || 'edge') === (e.md || 'edge') && (x.ch || 'red') === (e.ch || 'red') && (x.pv || 1) === (e.pv || 1) && x.ctx === 'sabah' && x.quality === 'good' && !(x.notes && x.notes.flag) && x.id !== e.id && x.ts < e.ts && x.ts >= e.ts - 28 * 864e5)
+  const xs = entries.filter(x => (x.cam || 'front') === (e.cam || 'front') && (x.md || 'edge') === (e.md || 'edge') && (x.ch || 'red') === (e.ch || 'red') && (x.pv || 1) === (e.pv || 1) && (x.src || 'live') === (e.src || 'live') && x.ctx === 'sabah' && x.quality === 'good' && !(x.notes && x.notes.flag) && x.id !== e.id && x.ts < e.ts && x.ts >= e.ts - 28 * 864e5)
     .map(x => x.m[key]).filter(v => v != null && isFinite(v));
   if (xs.length < 5) return { n:xs.length };
   const mean = xs.reduce((a, v) => a + v, 0) / xs.length;
@@ -1099,6 +1237,8 @@ function summaryText(res, extra = []) {
   return [
     `Papil teşhis · ${new Date().toISOString().slice(0, 16)} · kamera=${CAM} yöntem=${MD} ışık=${ST} kanal=${CH}${CH === 'auto' && FW ? ` (R,G,B ağırlık ${FW.join('/')})` : ''} loş=${DIM} çözünürlük=${RES[0]}p kare/sn=${fps.toFixed(0)} (kamera ${camFps ? Math.round(camFps) : '?'})`,
     `Sonuç: ${quality} · kayıtta kullanılan göz: ${eye}`,
+    ...(res.video ? [`Kaynak: VİDEO kare kare · işlenen kare ${res.video.frames}, atlanan ${res.video.skipped} · ışık anı ${res.video.fromLum ? `parlaklık sıçramasından (basamak ${f(res.video.step, 1)}${res.video.hintDiff != null ? `, canlı zamanlamadan farkı ${f(res.video.hintDiff, 0)} ms` : ''})` : "canlı zamanlamadan (videoda sıçrama bulunamadı)"}`] : [`Kaynak: canlı analiz`]),
+    ...(res.live ? [`Canlı analiz (karşılaştırma): sonuç ${res.live.quality} · ${f(res.live.fps, 0)} kare/sn · kasılma A ${f(res.live.A.constr, 1)}% B ${f(res.live.B.constr, 1)}% · hız A ${f(res.live.A.vmax, 0)} B ${f(res.live.B.vmax, 0)} %/sn · gecikme A ${f(res.live.A.lat, 0)} B ${f(res.live.B.lat, 0)} ms · geçerli A ${f(res.live.A.validFrac * 100, 0)}% B ${f(res.live.B.validFrac * 100, 0)}%`] : []),
     ...extra,
     ...['A','B'].map(k => { const e = k === 'A' ? A : B;
       return `Göz ${k}: ok=${e.ok} geçerli=${f(e.validFrac*100,0)}% q=${f(e.q,2)} kırpma=${f(e.blinkFrac*100,0)}% baz=${f(e.base,2)} gürültü=${f(e.noise,1)}% kasılma=${f(e.constr,1)}% kontrol=${f(e.nullDrop,1)}% gecikme=${f(e.lat,0)}ms hız=${f(e.vmax,0)}%/sn sıçrama=${f(e.jump,1)}% refleks=${f(e.constrR,1)}% geriyükselme=${f(e.rebound,1)} bazkayma=${f(e.drift,1)}% iris=${f(e.irisR,0)}px`; }),
@@ -1159,7 +1299,16 @@ async function showResult(res, _r, over = null) {
   prefillDaily();
 
   const ce = eye === 'B' ? 'B' : 'A';
-  cur = { id:Date.now(), ts:Date.now(), quality, eye, ch:CH, cam:CAM, dim:DIM, md:MD, res:RES[0], pv:PROTO,
+  const vb = res.blob || null;
+  $('btnVidOut').hidden = !vb;
+  $('btnVidOut').onclick = async () => {
+    const ext = /webm/.test(vb.type) ? 'webm' : 'mp4', name = `papil-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`;
+    const file = new File([vb], name, { type:vb.type });
+    try { if (navigator.canShare && navigator.canShare({ files:[file] })) { await navigator.share({ files:[file], title:name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(vb); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  cur = { id:Date.now(), ts:Date.now(), quality, eye, ch:CH, cam:CAM, dim:DIM, md:MD, res:RES[0], pv:PROTO, src:res.video ? 'video' : 'live',
     m:{ ...m }, series:res.series,
     crop:{ dark:res.crops[ce].dark ? res.crops[ce].dark.toDataURL('image/jpeg', 0.7) : null,
            flash:res.crops[ce].flash ? res.crops[ce].flash.toDataURL('image/jpeg', 0.7) : null } };
@@ -1330,6 +1479,23 @@ $('stSel').onchange = () => { ST = $('stSel').value; localStorage.setItem('papil
 $('dimSel').value = DIM;
 $('dimSel').onchange = () => { DIM = $('dimSel').value; localStorage.setItem('papil.dim', DIM); toast('Loş faz rengi: ' + DIM); };
 $('resSel').value = RES[0] === 1280 ? '720' : '1080';
+$('vidSel').value = VID ? 'on' : 'off';
+$('vidSel').onchange = () => { VID = $('vidSel').value === 'on'; localStorage.setItem('papil.vid', VID ? 'on' : 'off'); toast('Video kaydı ' + (VID ? 'açık' : 'kapalı')); };
+$('btnVidIn').onclick = () => $('fileVid').click();
+$('fileVid').onchange = async () => {
+  const fl = $('fileVid').files[0]; $('fileVid').value = '';
+  if (!fl) return;
+  try {
+    await loadModel();
+    const res = await videoRun(fl, null);
+    res.blob = null;
+    $('overlay').style.display = 'none';
+    showTab('run'); $('prep').hidden = true; $('seriesCard').hidden = true;
+    await showResult(res, null);
+    $('btnSave').disabled = true;                                  // yeniden analiz: tarih bugünü gösterirdi, kayda girmez
+    toast('Video analiz edildi (yalnız inceleme, kayda girmez)');
+  } catch (e) { $('overlay').style.display = 'none'; console.error(e); toast('Video analizi olmadı: ' + e.message); }
+};
 $('resSel').onchange = () => { localStorage.setItem('papil.res', $('resSel').value); RES = $('resSel').value === '720' ? [1280, 720] : [1920, 1080]; showRefInfo(); toast('Çözünürlük bir sonraki ölçümde uygulanır'); };
 
 /* ================= Yedekleme ================= */
