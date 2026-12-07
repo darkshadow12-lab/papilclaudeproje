@@ -683,7 +683,9 @@ function colorProxy(data, size, half, R, dbg = false, edge = false) {
     let best = 0, bk = -1;
     for (let k = lo; k <= hi; k++) { const v = d(k); if (isFinite(v) && v > best) { best = v; bk = k; } }
     es = best / Math.max(5, Li - Dk);                                 // ≈ 1 / geçiş genişliği (px); keskin kenar ≥ 0.2
-    if (bk < 0 || es < 0.1) return ret({ ratio:NaN, q:0, valid:false, r:0, ox:cx, oy:cy, mf, es, why:'noedge' });
+    // eşik iris boyutuna göre: büyük görüntüde (yakın çekim, yüksek çözünürlük) aynı kenar daha çok piksele yayılır.
+    // es·R ≈ iris yarıçapı / geçiş genişliği; ekran görüntüsünde net gözbebeğinde 5–6 ölçüldü, sabit 0.1 eşiği R=73 px'te hepsini eliyordu.
+    if (bk < 0 || es < Math.min(0.1, 4 / R)) return ret({ ratio:NaN, q:0, valid:false, r:0, ox:cx, oy:cy, mf, es, why:'noedge' });
     const a = d(bk - 1), c = d(bk + 1);                               // parabol ile alt-piksel tepe
     const den = a - 2 * best + c, sh = (isFinite(a) && isFinite(c) && den < 0) ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0;
     r = bk + sh;
