@@ -182,7 +182,7 @@
     <div class="card">
       <h2>Ayarlar ve veri</h2>
       <label>Gözbebeği ayrımında kanal</label>
-      <select id="chSel"><option value="red">Kırmızı kanal (varsayılan, kahverengi iris)</option><option value="gray">Gri ton (açık renk iris)</option></select>
+      <select id="chSel"><option value="red">Kırmızı kanal (varsayılan, kahverengi iris)</option><option value="gray">Gri ton (açık renk iris)</option><option value="auto">Otomatik: renk + parlaklık (deneme, renk yöntemlerinde)</option></select>
       <label>Ölçüm yöntemi</label>
       <select id="mdSel"><option value="colorE">Renk + kenar (varsayılan, parlaklık değişimine dayanıklı)</option><option value="color">Renk tabanlı (eski, eşik)</option><option value="center">Merkez parlaklığı (eski, koyu iris için)</option><option value="edge">Kenar bulma (eski, açık renk iris)</option></select>
       <label>Beyaz ışık alanı (ekran yansıması gözbebeğine düşüyorsa "alt yarı" dene)</label>
@@ -305,7 +305,7 @@ const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/f
 const CD_MS = 3000, DARK_MS = 6000, FLASH_MS = 4000;
 const IRIS = { A:{c:468, ring:[469,470,471,472]}, B:{c:473, ring:[474,475,476,477]} };
 const LIDS = [ {up:159, lo:145, c1:33, c2:133}, {up:386, lo:374, c1:362, c2:263} ];
-let CH = localStorage.getItem('papil.ch') === 'gray' ? 'gray' : 'red';   // varsayılan kırmızı: kahverengi irişte gözbebeği kontrastı çok daha iyi
+let CH = ['gray', 'auto'].includes(localStorage.getItem('papil.ch')) ? localStorage.getItem('papil.ch') : 'red';   // varsayılan kırmızı: kahverengi irişte gözbebeği kontrastı çok daha iyi
 const _md = localStorage.getItem('papil.md4');                                // yeni anahtar: renk + kenar yöntemi varsayılan oldu
 let MD = (_md === 'edge' || _md === 'center' || _md === 'color' || _md === 'colorE') ? _md : 'colorE';    // ölçüm yöntemi
 const isColor = () => MD === 'color' || MD === 'colorE';
@@ -556,6 +556,42 @@ function centerProxy(gray, mask, size, half, R) {
    "yarı-genlik" eşiğiyle sayılır ve alandan yarıçap/iris oranı hesaplanır.
    Başarısız karede nedeni (why) kaydedilir: refl=yansıma çok büyük, size=göz küçük, nopup=gözbebeği ayrılmadı,
    off=bulunan koyu bölge merkezde değil (kirpik/gölge), ok=geçerli. */
+/* Otomatik kanal (renk + parlaklık): her karede iris dış halkası ile göz merkezini EN İYİ ayıran R,G,B karışımı
+   (Fisher doğrusal ayrımı) bulunur ve gri görüntünün yerine bu karışım konur. Aydınlıkta karışım çoğunlukla parlaklık,
+   loşta kahverengi irisin renk farkı (R > B, gözbebeği renksiz) işe yarıyorsa renge kayar. Yansıma pikselleri hesaba katılmaz.
+   Çıktı ölçeği: mutlak ağırlıklar toplamı 1 (saf kırmızı = kırmızı kanal); iris > gözbebeği olacak şekilde işaretlenir. */
+let FW = null;                                                        // son ağırlıklar (tanı için)
+function fisherGray(data, N, gray, val, dd, dyv, yMax) {
+  const S = [new Float64Array(3), new Float64Array(3)], Q = [new Float64Array(9), new Float64Array(9)], n = [0, 0];
+  const rv = []; for (let i = 0; i < N; i++) if (dd[i] >= 0.62 && dd[i] <= 0.85 && Math.abs(dyv[i]) <= yMax) rv.push(val[i]);
+  if (rv.length < 30) return;
+  const vCut = Math.min(235, med8(rv) + 40);                           // yansımayı (çok parlak) dışarıda bırak
+  for (let i = 0; i < N; i++) {
+    if (val[i] >= vCut || Math.abs(dyv[i]) > yMax) continue;
+    const c = dd[i] <= 0.35 ? 0 : (dd[i] >= 0.62 && dd[i] <= 0.85) ? 1 : -1;
+    if (c < 0) continue;
+    const p = i * 4, v = [data[p], data[p+1], data[p+2]];
+    n[c]++; for (let a = 0; a < 3; a++) { S[c][a] += v[a]; for (let b = 0; b < 3; b++) Q[c][a * 3 + b] += v[a] * v[b]; }
+  }
+  if (n[0] < 15 || n[1] < 30) return;
+  const mu = S.map((s, c) => [s[0] / n[c], s[1] / n[c], s[2] / n[c]]);
+  const W = new Float64Array(9);                                       // sınıf içi kovaryans toplamı + düzenleme
+  for (let c = 0; c < 2; c++) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) W[a * 3 + b] += Q[c][a * 3 + b] / n[c] - mu[c][a] * mu[c][b];
+  for (let a = 0; a < 3; a++) W[a * 4] += 4;
+  const d = [mu[1][0] - mu[0][0], mu[1][1] - mu[0][1], mu[1][2] - mu[0][2]];
+  const [a0, a1, a2, b0, b1, b2, c0, c1, c2] = W;                     // 3x3 ters matris (eşlenik / determinant)
+  const det = a0 * (b1 * c2 - b2 * c1) - a1 * (b0 * c2 - b2 * c0) + a2 * (b0 * c1 - b1 * c0);
+  if (!(Math.abs(det) > 1e-9)) return;
+  const inv = [b1 * c2 - b2 * c1, a2 * c1 - a1 * c2, a1 * b2 - a2 * b1, b2 * c0 - b0 * c2, a0 * c2 - a2 * c0, a2 * b0 - a0 * b2, b0 * c1 - b1 * c0, a1 * c0 - a0 * c1, a0 * b1 - a1 * b0];
+  let w = [0, 1, 2].map(r => (inv[r * 3] * d[0] + inv[r * 3 + 1] * d[1] + inv[r * 3 + 2] * d[2]) / det);
+  const nw = Math.abs(w[0]) + Math.abs(w[1]) + Math.abs(w[2]); if (!(nw > 0)) return;
+  w = w.map(x => x / nw);                                              // mutlak ağırlıklar toplamı 1: (1,0,0) = kırmızı kanal, (⅓,⅓,⅓) = ortalama gri
+  if (w[0] * d[0] + w[1] * d[1] + w[2] * d[2] < 0) w = w.map(x => -x); // iris parlak, gözbebeği koyu
+  const mC = w[0] * mu[0][0] + w[1] * mu[0][1] + w[2] * mu[0][2];
+  const off = (mu[0][0] * 299 + mu[0][1] * 587 + mu[0][2] * 114) / 1000 - mC;   // gözbebeği ortalaması, parlaklıktakiyle aynı yerde
+  for (let i = 0; i < N; i++) { const p = i * 4; const v = w[0] * data[p] + w[1] * data[p+1] + w[2] * data[p+2] + off; gray[i] = v < 0 ? 0 : v > 255 ? 255 : v; }
+  FW = w.map(x => +x.toFixed(2));
+}
 function colorProxy(data, size, half, R, dbg = false, edge = false) {
   const N = size * size, yMax = 0.7 * R;
   const gray = new Uint8Array(N), val = new Uint8Array(N), chr = new Uint8Array(N), dd = new Float32Array(N), dyv = new Float32Array(N);
@@ -566,6 +602,7 @@ function colorProxy(data, size, half, R, dbg = false, edge = false) {
     val[i] = mx; chr[i] = mx - mn;
     const dx = x + 0.5 - half, dy = y + 0.5 - half; dd[i] = Math.hypot(dx, dy) / R; dyv[i] = dy;
   }
+  if (CH === 'auto') fisherGray(data, N, gray, val, dd, dyv, yMax);
   // 1) temiz iris referansı: dış halka (gözbebeği oraya ulaşmaz, yansıma da çoğunlukla içeride kalır)
   const ringV = [], ringC = [];
   for (let i = 0; i < N; i++) if (dd[i] >= 0.62 && dd[i] <= 0.9 && Math.abs(dyv[i]) <= yMax) { ringV.push(val[i]); ringC.push(chr[i]); }
@@ -1058,7 +1095,7 @@ function computeRun(r) {
 function summaryText(res, extra = []) {
   const { A, B, fps, quality, eye } = res;
   return [
-    `Papil teşhis · ${new Date().toISOString().slice(0, 16)} · kamera=${CAM} yöntem=${MD} ışık=${ST} kanal=${CH} loş=${DIM} çözünürlük=${RES[0]}p kare/sn=${fps.toFixed(0)} (kamera ${camFps ? Math.round(camFps) : '?'})`,
+    `Papil teşhis · ${new Date().toISOString().slice(0, 16)} · kamera=${CAM} yöntem=${MD} ışık=${ST} kanal=${CH}${CH === 'auto' && FW ? ` (R,G,B ağırlık ${FW.join('/')})` : ''} loş=${DIM} çözünürlük=${RES[0]}p kare/sn=${fps.toFixed(0)} (kamera ${camFps ? Math.round(camFps) : '?'})`,
     `Sonuç: ${quality} · kayıtta kullanılan göz: ${eye}`,
     ...extra,
     ...['A','B'].map(k => { const e = k === 'A' ? A : B;
@@ -1277,7 +1314,7 @@ $('camSel').onchange = () => { CAM = $('camSel').value; localStorage.setItem('pa
 
 /* ================= Ayarlar ================= */
 $('chSel').value = CH;
-$('chSel').onchange = () => { CH = $('chSel').value; localStorage.setItem('papil.ch', CH); toast('Kanal: ' + (CH === 'red' ? 'kırmızı' : 'gri')); };
+$('chSel').onchange = () => { CH = $('chSel').value; localStorage.setItem('papil.ch', CH); toast('Kanal: ' + ({ red:'kırmızı', gray:'gri', auto:'otomatik (renk + parlaklık)' })[CH]); };
 $('btnExport').onclick = async () => {
   const all = (await dbRaw()).map(({ crop, ...rest }) => rest), json = JSON.stringify(all, null, 1);
   const box = $('exportBox'); box.hidden = false; box.value = json; box.select();
